@@ -43,6 +43,7 @@ import {
   ExperimentRun,
 } from "@/lib/types";
 import { RetroDock } from "@/components/retro-dock";
+import { ContextTip } from "@/components/context-tip";
 
 function formatScoreValue(score: number | null | undefined, metricName?: string, problemType?: string): string {
   if (score === null || score === undefined || typeof score !== "number") return "N/A";
@@ -214,6 +215,17 @@ export default function ComparisonPage() {
             </Link>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="comparison-metrics-guidance"
+          title="Model Leaderboard &amp; Metric Interpretation"
+          learnMoreTab="features"
+          learnMoreText="Model comparison guide"
+          variant="emerald"
+        >
+          Compare cross-validated models across accuracy, F1, ROC-AUC, Log Loss, and training duration. The champion model is selected using cross-validation scores on out-of-fold predictions. Always consider inference latency alongside raw score when deploying models.
+        </ContextTip>
 
         {/* Champion Model Banner */}
         <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-emerald-950/20 via-emerald-900/10 to-card p-6 flex flex-col md:flex-row md:items-center justify-between gap-5 shadow-md shadow-emerald-950/10">

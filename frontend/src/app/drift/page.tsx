@@ -23,6 +23,7 @@ import { api, categorizeApiError } from "@/lib/api";
 import { DriftAnalysisResponse } from "@/lib/types";
 import { RetroDock } from "@/components/retro-dock";
 import { Ring } from "@/components/loading-ui/ring";
+import { ContextTip } from "@/components/context-tip";
 
 export default function DriftPage() {
   const [loading, setLoading] = useState(false);
@@ -122,6 +123,17 @@ export default function DriftPage() {
             </button>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="drift-psi-guidance"
+          title="Reference vs Target Splits, PSI Thresholds &amp; Stability"
+          learnMoreTab="features"
+          learnMoreText="Data drift guide"
+          variant="amber"
+        >
+          Population Stability Index (PSI) flags feature shifts between reference and target data: PSI &lt; 0.1 indicates stability, 0.1–0.25 indicates moderate drift, and &gt; 0.25 warrants review. Note that statistical drift reflects distribution changes, but does not automatically prove model degradation without evaluating downstream task accuracy.
+        </ContextTip>
 
         {/* Error Notice */}
         {error && (

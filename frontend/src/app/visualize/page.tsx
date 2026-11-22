@@ -52,6 +52,7 @@ import { DatasetPreviewResponse, ChartDataResponse, ChartDataInsights, ChartData
 import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
+import { ContextTip } from "@/components/context-tip";
 
 const PALETTE = [
   "#10B981", // Emerald
@@ -777,9 +778,9 @@ export default function VisualizePage() {
             <BarChart2 className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-foreground">No Dataset Loaded to Visualize</h3>
+            <h3 className="text-base font-bold text-foreground">Your workspace is ready</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-              Load a curated dataset or upload your custom CSV, Excel, or JSON data to begin generating interactive charts.
+              Upload a dataset or try one of our sample datasets to begin generating interactive charts and visual analytics.
             </p>
           </div>
           <Link
@@ -850,6 +851,17 @@ export default function VisualizePage() {
             </Link>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="visualize-charts-guidance"
+          title="Chart Architectures, Aggregations &amp; Offline Vector Export"
+          learnMoreTab="features"
+          learnMoreText="Visualization guide"
+          variant="emerald"
+        >
+          Select from 7+ chart types or review distribution histograms. Choose categorical axes for grouping and numerical columns for value plotting. All charts render entirely client-side and can be exported as publication-ready PNG or SVG files without internet access.
+        </ContextTip>
 
         {/* Export Notification Toast */}
         {exportNotice && (

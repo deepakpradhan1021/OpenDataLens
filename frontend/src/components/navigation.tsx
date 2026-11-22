@@ -21,12 +21,16 @@ import {
   Trash2,
   FolderArchive,
   Shield,
+  HelpCircle,
+  Compass,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
 import { api, getWorkspaceId, subscribeColdStart } from "@/lib/api";
 import { ThemeToggle } from "./theme-toggle";
 import { SaveStatusIndicator } from "./save-status-indicator";
 import { WorkspaceModal } from "./workspace-modal";
+import { HelpModal, HelpTab } from "./help-modal";
+import { triggerOpenTour } from "./onboarding-tour";
 
 const PRIMARY_NAV_ITEMS = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -54,6 +58,8 @@ export function Navigation() {
   const [datasetDropdownOpen, setDatasetDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [helpModalTab, setHelpModalTab] = useState<HelpTab | undefined>(undefined);
 
   const moreRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
@@ -158,14 +164,26 @@ export function Navigation() {
       }
     };
 
+    const handleOpenHelp = (event: Event) => {
+      const ce = event as CustomEvent<{ tab?: HelpTab }>;
+      if (ce.detail?.tab) {
+        setHelpModalTab(ce.detail.tab);
+      } else {
+        setHelpModalTab("getting-started");
+      }
+      setHelpModalOpen(true);
+    };
+
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("touchstart", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("opendatalens_open_help", handleOpenHelp);
 
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("touchstart", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("opendatalens_open_help", handleOpenHelp);
     };
   }, []);
 
@@ -443,6 +461,36 @@ export function Navigation() {
                       </div>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOptionsDropdownOpen(false);
+                        setHelpModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors text-left"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <div className="flex flex-col">
+                        <span className="font-medium text-foreground">Help &amp; Guides</span>
+                        <span className="text-[10px] text-muted-foreground">Workflows, formats &amp; persistence</span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOptionsDropdownOpen(false);
+                        triggerOpenTour();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors text-left"
+                    >
+                      <Compass className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <div className="flex flex-col">
+                        <span className="font-medium text-foreground">Restart Guided Tour</span>
+                        <span className="text-[10px] text-muted-foreground">Replay 6-step walkthrough</span>
+                      </div>
+                    </button>
+
                     <Link
                       href="/admin"
                       onClick={() => setOptionsDropdownOpen(false)}
@@ -652,6 +700,30 @@ export function Navigation() {
                 <span>Workspaces</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setHelpModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border bg-muted/40 text-muted-foreground hover:text-foreground text-xs font-medium transition-colors"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>Help &amp; Docs</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  triggerOpenTour();
+                }}
+                className="flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border bg-muted/40 text-muted-foreground hover:text-foreground text-xs font-medium transition-colors"
+              >
+                <Compass className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Tour</span>
+              </button>
+
               <Link
                 href="/admin"
                 onClick={() => setMobileMenuOpen(false)}
@@ -699,6 +771,13 @@ export function Navigation() {
         isOpen={workspaceModalOpen}
         onClose={() => setWorkspaceModalOpen(false)}
         onWorkspaceRestored={refreshActiveDataset}
+      />
+
+      {/* Help & Documentation Modal */}
+      <HelpModal
+        isOpen={helpModalOpen}
+        onClose={() => setHelpModalOpen(false)}
+        initialTab={helpModalTab}
       />
 
       {/* Render Free-Tier Cold Start Banner */}

@@ -24,6 +24,7 @@ import { TargetCandidatesResponse, JobStatusResponse } from "@/lib/types";
 import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
+import { ContextTip } from "@/components/context-tip";
 
 const CLASSIFICATION_MODELS = [
   { id: "logistic_regression", name: "Logistic Regression", desc: "Linear baseline with L2 penalty", default: true },
@@ -272,9 +273,9 @@ export default function StudioPage() {
             <Cpu className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-foreground">No Dataset Loaded for Training</h3>
+            <h3 className="text-base font-bold text-foreground">Your workspace is ready</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-              Mount a dataset into workspace memory via the Dataset Explorer before configuring training pipelines.
+              Upload a dataset or try one of our sample datasets to begin configuring AutoML training pipelines.
             </p>
           </div>
           <Link
@@ -317,6 +318,17 @@ export default function StudioPage() {
             </button>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="studio-ml-guidance"
+          title="Target Selection, Algorithms &amp; Leak-Free Cross-Validation"
+          learnMoreTab="features"
+          learnMoreText="ML Studio guide"
+          variant="emerald"
+        >
+          Select a target column to automatically identify classification vs regression. Choose from 6+ Scikit-learn algorithms. All models are trained with strict leak-free K-Fold cross-validation and evaluated across ROC-AUC, F1, Log Loss, RMSE, and R².
+        </ContextTip>
 
         {/* Notifications */}
         {isOfflineMode && (

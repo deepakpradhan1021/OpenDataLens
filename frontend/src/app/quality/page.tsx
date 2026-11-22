@@ -60,6 +60,7 @@ import {
 import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
+import { ContextTip } from "@/components/context-tip";
 
 export default function QualityPage() {
   const [quality, setQuality] = useState<QualityAnalysisResponse | null>(null);
@@ -631,9 +632,9 @@ export default function QualityPage() {
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-foreground">No Dataset Available to Audit</h3>
+            <h3 className="text-base font-bold text-foreground">Your workspace is ready</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-              Mount a dataset into workspace memory via the Dataset Explorer before running statistical diagnostics.
+              Upload a dataset or try one of our sample datasets to begin data quality auditing and interactive cleaning.
             </p>
           </div>
           <Link
@@ -748,6 +749,17 @@ export default function QualityPage() {
             </Link>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="quality-audit-guidance"
+          title="Quality Scoring, Transformations & Checkpoints"
+          learnMoreTab="features"
+          learnMoreText="Quality & cleaning guide"
+          variant="emerald"
+        >
+          The completeness score evaluates valid, non-null values across all columns. Use the Cleaning Studio to preview transformations (imputation, deduplication, outlier clipping) before committing. Save named checkpoints to undo changes at any time.
+        </ContextTip>
 
         {/* Save Checkpoint Modal */}
         {showCheckpointModal && (

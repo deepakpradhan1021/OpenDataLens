@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
 import { api } from "@/lib/api";
+import { ContextTip } from "@/components/context-tip";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import {
   ModelComparisonResponse,
@@ -267,9 +268,9 @@ export default function ReportsPage() {
             <FileText className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-foreground">No Dataset or Workspace Found</h3>
+            <h3 className="text-base font-bold text-foreground">Your workspace is ready</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-              Load a curated benchmark or upload a dataset in Dataset Explorer to generate executive reports, export clean CSV/Excel files, and save analysis projects.
+              Upload a dataset or try one of our sample datasets to begin generating reports, Excel workbooks, and project backups.
             </p>
           </div>
           <div className="flex justify-center gap-3 pt-2">
@@ -353,6 +354,17 @@ export default function ReportsPage() {
             </button>
           </div>
         </div>
+
+        {/* Contextual Guidance */}
+        <ContextTip
+          id="reports-export-guidance"
+          title="Executive Reporting, Multi-Sheet Workbooks &amp; Local Backup"
+          learnMoreTab="persistence"
+          learnMoreText="Persistence &amp; backup guide"
+          variant="emerald"
+        >
+          Export complete executive audits in PDF or multi-tab Excel workbooks (.xlsx). Download project backups (.json or .odl.zip) to preserve dataset snapshots, cleaning steps, and model leaderboards locally on your computer with zero cloud data lock-in.
+        </ContextTip>
 
         {/* Section Customization Selector */}
         <div className="p-4 rounded-2xl border border-border bg-card/70 space-y-2.5">

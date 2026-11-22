@@ -4,321 +4,219 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![CI Pipeline](https://img.shields.io/github/actions/workflow/status/deepakpradhan1021/OpenDataLens/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI%20Pipeline)](https://github.com/deepakpradhan1021/OpenDataLens/actions/workflows/ci.yml)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-143%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-203%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-43%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
-**A portfolio-grade machine learning workbench and automated model evaluation platform.**  
-*Discover, profile, evaluate, explain, and benchmark machine learning models with zero data leakage.*
+**An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
+*Discover, profile, transform, visualize, evaluate, explain, and benchmark machine learning models with zero data leakage.*
 
-[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Interactive Swagger Docs**](https://opendatalens.onrender.com/docs) • [**System Health**](https://opendatalens.onrender.com/api/health) • [**Report a Bug**](https://github.com/deepakpradhan1021/OpenDataLens/issues)
+[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Interactive Swagger API Docs**](https://opendatalens.onrender.com/docs) • [**System Health**](https://opendatalens.onrender.com/api/health) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md)
 
 </div>
 
 ---
 
 > [!NOTE]
-> **Portfolio Platform Context:** OpenDataLens is an interactive portfolio and demonstration platform designed to showcase end-to-end ML engineering, clean architectural design, and rigorous validation. Workspaces utilize cryptographic session tokens with in-memory TTL caching rather than persistent enterprise accounts.
+> **Guest-First & Zero-Cloud Persistence:** OpenDataLens requires zero account creation or subscription fees. Workspaces persist privately in your browser via native **IndexedDB** (`OpenDataLensDB`). Datasets and workflows survive page refreshes, tab restarts, and network disconnects.
 
 ---
 
-## Highlights & Features
+## 1. Highlights & Core Capabilities
 
 | Capability | Technical Implementation | Highlights |
 | :--- | :--- | :--- |
-| **Emerald Dual-Theme Engine** | Tailwind CSS semantic tokens with `next-themes` | Off-white `#F8FAFC` light default, deep charcoal `#070A0F` dark mode, Emerald brand accent (`#10B981`) |
-| **Multi-Format Ingestion** | `pandas`, `openpyxl`, `pypdf`, and custom SQL parser | Ingests CSV, TSV, Excel `.xlsx`/`.xls`, JSON, JSONL, PDF tabular text, and SQL dump files up to 25MB |
-| **Interactive Data Cleaning Studio** | `core/cleaner.py` with 8-checkpoint memory bound in `SessionStore` | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic row sorting, feature normalization (Min-Max/Z-Score/Robust), non-destructive dry-run previews, and named checkpoints |
-| **Multi-Chart Visual Analytics** | Recharts & SVG responsive visualization engine (`/visualize`) | 8 chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, and 2D Correlation Heatmap) with dynamic filtering and PNG / SVG export |
-| **Multi-Sheet Excel Dossiers** | OpenPyXL multi-tab serialization (`core/report_generator.py`) | 6-sheet `.xlsx` workbook (Overview, Data Dictionary, Quality Audit, Cleaning Lineage, Model Scoreboard, Sample Records) |
-| **Executive PDF Engine** | ReportLab multi-page document compiler with `NumberedCanvas` | Executive publication-ready PDF with running headers/footers, KPI summary cards, quality metrics, lineage trail, and dynamic section toggling |
-| **Saved Projects & Lineage** | File-backed JSON & Parquet persistence in `storage/projects/` | Save, list, restore workspaces, export/import portable `.odl` bundle packages with zero external DB dependencies |
-| **Secure Sharing Engine** | Cryptographic tokens with optional SHA-256 password & TTL | Public read-only report view (`/share/[token]`), configurable expiration (24h/7d/30d/permanent), instant revocation, zero credential exposure |
-| **AI Analyst & Intelligent Agent** | 3-tier fallback (`OpenAICompatibleProvider` → `LocalDeterministicAnalyst`) with action approval | Conversational data analysis, metadata-first privacy (zero raw data exposure without consent), BYOK key support, prompt-injection defense, and human-in-the-loop reversible data transformation execution |
-| **Workspace Session Isolation** | Cryptographic UUIDv4 tokens via `SessionStore` & TTL eviction | Multi-tenant session separation; zero cross-user state leakage; 1-click workspace clearing |
-| **Explainable AI (XAI)** | `sklearn.inspection.permutation_importance` on held-out test split | Permutation Feature Importance, native model weights, single-sample prediction attribution |
-| **On-Demand Data Drift** | Two-sample Kolmogorov-Smirnov (`scipy.stats.ks_2samp`) & PSI | Population Stability Index (PSI), distribution shift charts, categorical Total Variation Distance (TVD) |
-| **Leak-Free ML Studio** | Stratified K-Fold / K-Fold (3, 5, 10 folds) with `ColumnTransformer` | Zero data leakage: standard/robust/minmax scalers fitted exclusively on training folds |
-| **Quality Intelligence** | Interquartile Range (IQR) & 3-sigma z-score outlier detection | Target leakage flags (\|r\| ≥ 0.95), high-cardinality warnings, completeness scoring |
-| **Artifact Export Bay** | Scikit-Learn `.joblib` serialization, HTML dossiers, JSON reports | Downloadable model binaries, project state backups, and standalone shareable audit dossiers |
+| **Native Browser Persistence** | Native `IndexedDB` (`OpenDataLensDB` v1) with 6 object stores | Automatic debounced background autosave (1,000ms), offline recovery, storage quota tracking, workspace switching, and JSON backup import/export. |
+| **Production Telemetry & Monitoring** | Zero-dependency in-memory circular ring buffer (`core/telemetry.py`) | Linux `/proc/self/status` RSS memory tracking, CPU %, latency percentiles (min, avg, p50, p90, p95, p99, max), and constant-time HMAC admin portal (`/admin`). |
+| **Responsive Modern Navigation** | Streamlined 5-tab primary nav with "More" dropdown & drawer | 5 core destinations (`Dashboard`, `Explorer`, `Visualize`, `Quality`, `Reports`), child-route highlighting, unified options menu, and mobile drawer. |
+| **Multi-Format Ingestion** | `pandas`, `openpyxl`, `pypdf`, and offline AST SQL parser | Delimited text (.csv, .tsv, .txt), Excel (.xlsx, .xls), JSON (.json, .jsonl), PDF tabular lines (.pdf), and static SQL statements (.sql) up to 25 MB. |
+| **Data Quality & Cleaning Studio** | `core/cleaner.py` with 8-checkpoint memory bound | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic sorting, feature normalization, non-destructive preview, and named checkpoints. |
+| **Interactive Multi-Chart Studio** | Recharts & SVG responsive visualization engine (`/visualize`) | 8 chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, and 2D Correlation Heatmap) with offline rendering and SVG/PNG export. |
+| **Leak-Free Machine Learning** | Stratified K-Fold / K-Fold CV with `ColumnTransformer` | Zero data leakage: scalers and imputers are fit exclusively on training folds within `scikit-learn.pipeline.Pipeline` workflows. |
+| **Explainable AI (XAI)** | `sklearn.inspection.permutation_importance` on held-out split | Permutation Feature Importance, confusion matrix, and collinearity correlation disclosure. |
+| **On-Demand Data Drift** | Two-sample Kolmogorov-Smirnov (`scipy.stats.ks_2samp`) & PSI | Population Stability Index (PSI), distribution shift charts, and categorical Total Variation Distance (TVD). |
+| **Multi-Format Dossier Export** | OpenPyXL multi-sheet workbooks & ReportLab `NumberedCanvas` PDF | 6-sheet Excel audit dossiers, executive publication-ready PDF reports, serialized `.joblib` model binaries, and portable `.odl` zip packages. |
+| **Cryptographic Sharing Engine** | URL tokens with optional SHA-256 password & TTL | Public read-only report view (`/share/[token]`), configurable expiration (24h/7d/30d/permanent), instant revocation, zero credential exposure. |
+| **Deterministic AI Copilot** | Metadata-first privacy with human-in-the-loop action approval | Conversational data analysis, prompt injection defense, non-destructive preview diffs, and reversible 1-click execution. |
 
 ---
 
-## Live Deployments
-
-- **Production Frontend (Vercel)**: [https://opendatalens-app.vercel.app](https://opendatalens-app.vercel.app)
-- **Production Backend (Render)**: [https://opendatalens.onrender.com](https://opendatalens.onrender.com)
-- **Interactive API Documentation (Swagger)**: [https://opendatalens.onrender.com/docs](https://opendatalens.onrender.com/docs)
-- **Live Telemetry & Health**: [https://opendatalens.onrender.com/api/health](https://opendatalens.onrender.com/api/health)
-
----
-
-## Architecture Overview
+## 2. System Architecture
 
 ```mermaid
 flowchart TD
     subgraph Frontend["Frontend — Next.js 14 App Router (Vercel)"]
-        LANDING["Landing Page (Hero & Demo Sandbox)"]
-        DASH["Telemetry Dashboard"]
-        EXP["Dataset Explorer & Hub Search"]
-        QUAL["Data Quality Intelligence & Outliers"]
-        STUDIO["ML Studio (K-Fold CV & Scalers)"]
-        COMP["Model Scoreboard & Explainable AI"]
-        DRIFT["On-Demand Data Drift & PSI Monitor"]
-        REP["Export Bay (.joblib / HTML / JSON)"]
+        UI["Emerald Responsive UI"]
+        IDB["OpenDataLensDB (IndexedDB v1)"]
+        SYNC["WorkspaceSync (FIFO Promise Queue)"]
+        PAGES["Core Pages (/dashboard, /explorer, /quality, /visualize, etc.)"]
     end
 
     subgraph Backend["Backend — Python FastAPI Microservice (Render)"]
-        ROUTER["FastAPI REST API (/api)"]
-        SESSION["Session State Store (UUID Isolation & TTL)"]
-        HF_CLIENT["Hugging Face Hub Client"]
-        PREPROC["Leak-Free Preprocessing (ColumnTransformer)"]
-        TRAINER["Background Training Engine (K-Fold CV)"]
-        EVAL["Evaluation Engine & Permutation XAI"]
-        DRIFT_ENG["Drift Detector (PSI & KS-Test)"]
-        COPILOT["Deterministic AI Copilot Engine"]
-        EXPORTER["Artifact Serializer (Joblib & Reports)"]
+        API["FastAPI REST Router (/api)"]
+        STORE["SessionStore (In-Memory UUID & TTL)"]
+        TELEMETRY["In-Memory Telemetry & Latency percentiles"]
+        ML_ENGINE["Leak-Free ML Studio & XAI Evaluator"]
+        CLEAN_ENGINE["Data Cleaning & Checkpoint Engine"]
     end
 
-    Frontend -->|HTTP / JSON REST API with X-Session-ID| ROUTER
-    ROUTER --> SESSION
-    ROUTER --> HF_CLIENT
-    ROUTER --> PREPROC
-    ROUTER --> DRIFT_ENG
-    ROUTER --> COPILOT
-    PREPROC --> TRAINER
-    TRAINER --> EVAL
-    EVAL --> EXPORTER
+    PAGES <--> SYNC
+    SYNC <--> IDB
+    PAGES -->|REST with X-Session-ID| API
+    API --> STORE
+    API --> TELEMETRY
+    API --> ML_ENGINE
+    API --> CLEAN_ENGINE
 ```
 
----
-
-## Methodological Rigor & Technical Disclosures
-
-### 1. Leak-Free Preprocessing Architecture
-OpenDataLens guarantees strict prevention of data leakage:
-- Imputers and scalers (`StandardScaler`, `RobustScaler`, `MinMaxScaler`) are fit **only on training folds** within `scikit-learn.pipeline.Pipeline` objects.
-- In cross-validation, transformations are learned within each respective fold split, preventing test distribution leakage into the training phase.
-
-### 2. Permutation Importance & Collinear Features
-- Feature importance is calculated via `sklearn.inspection.permutation_importance` over the held-out validation split.
-- **Collinearity Consideration:** When two or more features are strongly correlated, permuting one feature while preserving the others allows the model to access redundant predictive signal from the unpermuted feature. This can result in a smaller observed performance drop for both features. OpenDataLens surfaces the full correlation matrix in the Quality Intelligence profiler so practitioners can evaluate collinearity alongside permutation rankings.
-
-### 3. On-Demand Drift Detection vs Continuous Monitoring
-- The Data Drift module performs **on-demand statistical comparisons** across dataset partitions (e.g. baseline 50% vs evaluation 50%) or against an uploaded target CSV.
-- It applies the **Population Stability Index (PSI)**, the **Two-Sample Kolmogorov-Smirnov Test** for continuous distributions, and **Total Variation Distance (TVD)** for categorical distributions.
-- It is an on-demand auditing tool rather than a real-time event-streaming monitoring daemon.
-- Partitions with $N < 10$ records report `Insufficient Data` to prevent false "Stable" classifications.
-
-### 4. Workspace Session Lifetime
-- Workspaces are ephemeral demo sessions indexed by cryptographically random UUIDv4 identifiers.
-- State is held in a thread-safe in-memory session store with active TTL eviction and clean cancellation of running jobs upon workspace reset.
-
-### 5. Multi-Format Ingestion Specifications & Security Safeguards
-OpenDataLens implements a multi-format data lake ingestion engine with zero-execution security:
-- **Supported Formats:** Delimited text (`.csv`, `.tsv`, `.txt`), Excel workbooks (`.xlsx`, `.xls`), JSON structures (`.json`, `.jsonl`), PDF tables (`.pdf`), and static SQL dumps (`.sql`).
-- **Memory & Payload Guardrails:** Hard 25 MB payload limit enforced on both client and server; 0-byte and corrupted payloads are safely rejected before memory allocation.
-- **Zero Live Execution for SQL:** SQL files are parsed statically using offline AST extractors for `CREATE TABLE` and `INSERT INTO` tuples. OpenDataLens never connects to live databases and explicitly rejects dangerous statements (`DROP`, `ALTER USER`, `TRUNCATE`, `EXEC`, `SHUTDOWN`, `GRANT`).
-- **Safe Excel Parsing:** Excel workbooks are loaded with `data_only=True`, preventing VBA macro or external script execution. Multi-sheet workbooks automatically locate the first populated data sheet.
-- **Structured JSON Ingestion:** Ingests standard record arrays `[{...}]`, Pandas split orientation `{"columns": [...], "data": [...]}`, tabular key wrappers (`"data"`, `"records"`), column-oriented dictionaries, and newline-delimited JSON (`.jsonl`).
-- **PDF Tabular Extraction & Limitations:** Automatically identifies columnar separators (tabs, pipes, commas, aligned whitespace). Scanned or image-only documents without text layers and narrative prose documents are validated and rejected with actionable user guidance.
+For complete architecture diagrams and sequence workflows, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## Authoritative Curated Benchmark Catalog
+## 3. Supported File Formats & Ingestion Guardrails
 
-| Dataset ID | Benchmark Name | Samples | Features | Target Column | Task Type | Source Attribution |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `iris` | Iris Flower Classification | 150 | 4 | `target` | Multiclass | Scikit-Learn |
-| `wine_recognition` | Wine Recognition Benchmark | 178 | 13 | `target` | Multiclass | Scikit-Learn (UCI ML Repository) |
-| `california_housing` | California Housing Prices | 20,640 | 8 | `MedHouseVal` | Regression | Scikit-Learn (1990 U.S. Census) |
-| `breast_cancer` | Wisconsin Breast Cancer Diagnostic | 569 | 30 | `target` | Binary | Scikit-Learn (WDBC) |
-| `diabetes` | Diabetes Disease Progression | 442 | 10 | `target` | Regression | Scikit-Learn |
-| `titanic_synthetic` | Titanic Survivorship Benchmark | 891 | 8 | `Survived` | Binary | Synthetic Demo Benchmark |
+OpenDataLens supports 9 structured data formats with strict client and server guardrails:
 
-*Note: Legacy identifiers (`wine_quality`, `titanic`, `titanic_sample`) automatically resolve to their canonical catalog counterparts with backward compatibility.*
-
----
-
-## Project Structure
-
-```text
-OpenDataLens/
-├── backend/                        # Python FastAPI Microservice
-│   ├── api/
-│   │   ├── main.py                 # FastAPI entrypoint, CORS & error handling
-│   │   ├── models.py               # Pydantic schemas & response models
-│   │   ├── session_store.py        # Cryptographic UUID workspace isolation & TTL
-│   │   └── routes/                 # Modular REST API route handlers
-│   │       ├── copilot.py          # AI Dataset Copilot endpoint
-│   │       ├── datasets.py         # Ingestion, validation & workspace clearing
-│   │       ├── drift.py            # Data Drift & PSI analysis endpoints
-│   │       ├── evaluation.py       # Model showdown & Explainable AI (XAI)
-│   │       ├── health.py           # Dynamic telemetry health endpoint
-│   │       ├── ml.py               # ML Studio training job & experiment logs
-│   │       ├── quality.py          # Quality profiling & IQR outliers
-│   │       └── reports.py          # Downloadable HTML, JSON, and .joblib exports
-│   ├── requirements.txt            # Python dependencies (scikit-learn, scipy, etc.)
-│   ├── render.yaml                 # Render Infrastructure-as-Code deployment blueprint
-│   └── run_server.py               # Local Uvicorn server launcher
-├── core/                           # Core Machine Learning & Data Engine
-│   ├── config.py                   # Authoritative benchmark catalog & tokens
-│   ├── copilot.py                  # Deterministic AI reasoning engine
-│   ├── dataset_loader.py           # Ingestion, sniffing, and HF integration
-│   ├── drift_detector.py           # PSI, KS-test, and categorical TVD engine
-│   ├── evaluator.py                # Leaderboard ranking & permutation XAI
-│   ├── ml_studio.py                # Pipeline construction, K-Fold CV, & fitting
-│   ├── quality_analyzer.py         # Quality profiling, IQR outliers, & leakage
-│   ├── report_generator.py         # Multi-format report builder
-│   └── visualizer.py               # Distribution and matrix plotting
-├── frontend/                       # Modern Next.js 14 SaaS Web Application
-│   ├── src/
-│   │   ├── app/                    # Next.js App Router pages
-│   │   │   ├── page.tsx            # Landing Page & Try Demo Sandbox
-│   │   │   ├── dashboard/page.tsx  # Telemetry Dashboard
-│   │   │   ├── drift/page.tsx      # On-Demand Data Drift Detection
-│   │   │   ├── explorer/page.tsx   # Dataset Explorer & Ingestion
-│   │   │   ├── quality/page.tsx    # Quality Intelligence & Copilot
-│   │   │   ├── studio/page.tsx     # ML Training Studio (K-Fold CV)
-│   │   │   ├── comparison/page.tsx # Model Scoreboard & Explainability (XAI)
-│   │   │   └── reports/page.tsx    # Evaluation Reports & Model Export
-│   │   ├── components/             # UI components & navigation
-│   │   └── lib/                    # API client, workspace UUID, TypeScript types
-│   ├── tests/                      # Playwright end-to-end test suite
-│   ├── package.json                # Frontend dependencies
-│   ├── .eslintrc.json              # Next.js Core Web Vitals ESLint config
-│   └── tailwind.config.ts          # Modern dark-mode theme with Geist Sans & Geist Mono typography
-├── tests/                          # Backend Pytest test suite (75 tests)
-└── .github/
-    ├── workflows/
-    │   └── ci.yml                  # Automated GitHub Actions CI pipeline
-    ├── ISSUE_TEMPLATE/             # GitHub Issue templates
-    └── PULL_REQUEST_TEMPLATE.md    # Standardized PR template
-```
+| Format | Extensions | Engine | Security & Limits |
+| :--- | :--- | :--- | :--- |
+| **Delimited Text** | `.csv`, `.tsv`, `.txt` | Pandas | Auto-sniffs comma, tab, semicolon, pipe; auto-encodes UTF-8 / Latin-1; 25 MB max. |
+| **Excel Workbooks** | `.xlsx`, `.xls` | OpenPyXL | Loaded with `data_only=True` to prevent macro/formula execution; auto-selects primary sheet. |
+| **Structured JSON** | `.json`, `.jsonl` | Python stdlib | Parses record arrays, Pandas split dictionaries, nested tabular keys, and line-delimited streams. |
+| **PDF Tables** | `.pdf` | PyPDF | Structured text-layer columnar line extraction; scanned/image PDFs safely rejected. |
+| **Static SQL Dumps** | `.sql` | Custom AST | Offline parser for `CREATE TABLE` and `INSERT INTO`; destructive SQL commands (`DROP`, `ALTER`, `GRANT`, `SHUTDOWN`) rejected. |
 
 ---
 
-## Local Development Quickstart
+## 4. Workflows & Platform Pages
+
+### 1. Dashboard (`/dashboard`)
+Workspace overview, active dataset summary, recent session metrics, and quick navigation.
+
+### 2. Dataset Explorer (`/explorer`)
+Drag-and-drop ingestion of 9 formats, live schema and data type inference, search and streaming of public Hugging Face datasets, and instant mounting of 6 curated benchmarks.
+
+### 3. Data Quality Studio (`/quality`)
+Comprehensive completeness scoring, duplicate detection, target correlation warnings, missing value imputation, outlier clipping, deterministic sorting, feature normalization, and 8-level undo/redo checkpoints.
+
+### 4. Visual Analytics Studio (`/visualize`)
+8 interactive chart types (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, 2D Correlation Heatmap) with statistical aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.
+
+### 5. ML Studio (`/studio`)
+Automated model training (Random Forest, Gradient Boosting, Extra Trees, Logistic Regression, Ridge) with strict fold-isolated preprocessing, K-Fold cross validation, and downloadable `.joblib` model binaries.
+
+### 6. Model Comparison (`/comparison`)
+Multi-model tournament scoreboard, cross-validation metric comparisons (Accuracy, ROC-AUC, F1, RMSE, R²), confusion matrices, and residual diagnostics.
+
+### 7. Data Drift Monitor (`/drift`)
+On-demand statistical comparison between dataset partitions or an uploaded target file using the Population Stability Index (PSI), Kolmogorov-Smirnov test, and Total Variation Distance.
+
+### 8. Reports & Project Hub (`/reports`)
+Multi-tab Excel workbooks, executive PDF reports with `NumberedCanvas` page counts, JSON project backups, and cryptographic public share links.
+
+### 9. Admin Telemetry Portal (`/admin`)
+Real-time container RSS memory gauge, CPU utilization, latency percentiles (min, avg, p50, p90, p95, p99, max), and status code distributions with constant-time HMAC key validation.
+
+---
+
+## 5. Local Development Quickstart
 
 ### Prerequisites
 - **Python**: 3.10, 3.11, 3.12, or 3.13
 - **Node.js**: 18.x, 20.x, or 22.x
 - **Git**
 
-### 1. Launch the Backend (FastAPI)
+### 1. Clone & Setup Backend
 ```bash
-# Clone the repository
 git clone https://github.com/deepakpradhan1021/OpenDataLens.git
 cd OpenDataLens
 
-# Create and activate Python virtual environment
+# Create virtual environment
 python -m venv .venv
 
-# On Windows:
+# Activate environment (Windows)
 .venv\Scripts\activate
-# On macOS / Linux:
+# Activate environment (macOS / Linux)
 source .venv/bin/activate
 
-# Install backend dependencies
+# Install dependencies
 pip install -r backend/requirements.txt
 pip install pytest pytest-asyncio httpx
 
-# Start the FastAPI server
+# Start backend service
 python backend/run_server.py
 ```
-*Backend runs on `http://localhost:8000`. Swagger documentation available at `http://localhost:8000/docs`.*
+*Backend runs on `http://localhost:8000`. Swagger API docs at `http://localhost:8000/docs`.*
 
-### 2. Launch the Frontend (Next.js 14)
+### 2. Setup Frontend
 ```bash
-# In a new terminal window
+# In a new terminal
 cd OpenDataLens/frontend
-
-# Install dependencies
 npm install
-
-# Start development server
 npm run dev
 ```
-*Frontend runs on `http://localhost:3000` and connects to `http://localhost:8000/api`.*
+*Frontend runs on `http://localhost:3000`.*
+
+For detailed setup instructions, troubleshooting, and environment configuration, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 
-## Verification & Testing
+## 6. Verification & Automated Test Suites
 
-OpenDataLens maintains full automated test coverage across all layers:
+OpenDataLens enforces quality gates across the entire platform:
 
-### 1. Backend Test Suite (Pytest)
+### Backend Pytest Suite (203 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-============================= 75 passed in 8.64s ==============================
+============================= 203 passed in 75.44s =============================
 ```
-Covers:
-- `test_session_isolation.py`: UUID session validation, TTL eviction, cross-tenant isolation, running job cancellation on workspace reset, refusal of post-cancellation session recreation.
-- `test_cross_validation.py`: Stratified K-Fold & K-Fold leak-free preprocessing.
-- `test_drift_detector.py`: PSI calculation, Kolmogorov-Smirnov 2-sample tests, categorical TVD, insufficient sample size protection ($N<10$), schema/type mismatch detection.
-- `test_explainability.py`: Permutation Feature Importance & prediction attributions.
-- `test_quality_intelligence.py`: IQR outliers, high cardinality, and target leakage ($|r| \ge 0.95$).
-- `test_copilot.py`: Deterministic dataset and model reasoning queries.
-- `test_fastapi_endpoints.py`: All REST API routes, status codes, payload validation, target leakage 400 rejection, invalid feature 400 rejection, and job ownership 403 access control.
 
-### 2. Frontend ESLint & Production Build
+### Frontend Playwright Suites (43+ Tests)
 ```bash
 cd frontend
-npm run lint
-npm run build
-```
-```text
-✔ No ESLint warnings or errors
-Route (app)                              Size     First Load JS
-┌ ○ /                                    6.8 kB          125 kB
-├ ○ /comparison                          11.1 kB         230 kB
-├ ○ /dashboard                           3.9 kB          126 kB
-├ ○ /drift                               5.52 kB         123 kB
-├ ○ /explorer                            4.44 kB         127 kB
-├ ○ /quality                             6.91 kB         226 kB
-├ ○ /reports                             2.6 kB          125 kB
-└ ○ /studio                              4.84 kB         127 kB
-+ First Load JS shared by all            87.5 kB
-Exit code: 0
+
+# Header navigation & responsive viewports (22 tests)
+npx playwright test tests/header-navigation.spec.ts
+
+# IndexedDB persistence & offline consistency (10 tests)
+npx playwright test tests/offline-consistency.spec.ts
+
+# End-to-end integration flows (11 tests)
+npx playwright test tests/e2e.spec.ts
 ```
 
----
-
-## Production Deployment Guide
-
-### Deploying the Backend on Render
-1. Create a new **Web Service** on [Render.com](https://render.com) and link this repository.
-2. Configure settings:
-   - **Root Directory:** *(leave blank / empty)*
-   - **Build Command:** `pip install -r backend/requirements.txt`
-   - **Start Command:** `uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT`
-3. Your live API will be available at `https://<your-service>.onrender.com`.
-
-### Deploying the Frontend on Vercel
-1. Import this repository on [Vercel.com](https://vercel.com).
-2. Set **Root Directory** to `frontend`.
-3. In **Settings → Environment Variables**, add:
-   - **Key:** `NEXT_PUBLIC_API_URL`
-   - **Value:** `https://<your-service>.onrender.com/api`
-4. Click **Deploy**. The frontend connects directly to your live Render backend.
+### Static Analysis & Build Verification
+```bash
+cd frontend
+npm run lint          # 0 warnings, 0 errors
+npx tsc --noEmit      # 0 TypeScript type errors
+npm run build         # All 13 production routes compiled successfully
+```
 
 ---
 
-## Contributing
+## 7. Native Browser Persistence & Offline Parity
 
-Contributions, issues, and feature requests are welcome!  
-Feel free to check out the [issues page](https://github.com/deepakpradhan1021/OpenDataLens/issues).
-
-1. Fork the Project.
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`).
-3. Commit your Changes (`git commit -m 'feat: Add some AmazingFeature'`).
-4. Push to the Branch (`git push origin feature/AmazingFeature`).
-5. Open a Pull Request using our [PR Template](.github/PULL_REQUEST_TEMPLATE.md).
+OpenDataLens uses native `IndexedDB` (`OpenDataLensDB`) for client-side storage:
+- **Workspaces:** Metadata, timestamps, dataset rows, and cleaning history survive browser refreshes and tab restarts.
+- **Offline Analytics:** Exploring datasets and rendering interactive charts works seamlessly when disconnected.
+- **Storage Quota Degradation:** If browser storage quota is exhausted, OpenDataLens safely degrades to preview mode (`raw_csv_omitted_for_quota: true`) to protect application responsiveness.
+- **Privacy Notice:** Browser storage is strictly local to your machine. It does not synchronize across separate devices.
 
 ---
 
-## License
+## 8. Technical Disclosures & Known Limitations
 
-Distributed under the MIT License. See [LICENSE](LICENSE) for more information.
+- **Render Free-Tier Spin-Up:** The live backend on Render's free tier sleeps after 15 minutes of inactivity. Initial connection may experience a 30–50 second cold-start delay before transitioning to online status.
+- **On-Demand Drift Detection:** The Data Drift engine is an on-demand audit tool for comparing static partitions or uploaded files; it is not a real-time streaming daemon.
+- **Collinear Features & Permutation Importance:** Permutation importance measures marginal drop in validation score. In datasets with highly correlated features, predictive weight may be shared between redundant columns.
+
+For troubleshooting steps and solutions, refer to [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+---
+
+## 9. License & Contributing
+
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.  
+Contributions, bug reports, and suggestions are welcome! Please follow our [PR Guidelines](.github/PULL_REQUEST_TEMPLATE.md).

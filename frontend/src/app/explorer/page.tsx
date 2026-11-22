@@ -32,6 +32,7 @@ import { RetroDock } from "@/components/retro-dock";
 import { FilterState } from "@/components/retro-filter-drawer";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
+import { ContextTip } from "@/components/context-tip";
 
 export default function ExplorerPage() {
   const [activeTab, setActiveTab] = useState<"curated" | "hf" | "csv">("curated");
@@ -467,6 +468,17 @@ export default function ExplorerPage() {
           </button>
         </div>
 
+        {/* Contextual Tip for File Ingestion */}
+        <ContextTip
+          id="explorer-upload-formats"
+          title="Data Ingestion & Supported Formats (Max 25 MB)"
+          learnMoreTab="formats"
+          learnMoreText="Supported formats guide"
+          variant="emerald"
+        >
+          OpenDataLens supports 9 tabular formats: CSV (.csv, .tsv, .txt), Excel (.xlsx, .xls), JSON (.json, .jsonl), PDF tables (.pdf), and SQL DDL dumps (.sql). All uploaded datasets are processed in-memory and saved in your browser&apos;s IndexedDB for offline access.
+        </ContextTip>
+
         {/* Notification Banners */}
         {isOfflineMode && (
           <div className={`p-3 rounded-xl text-xs flex items-center justify-between animate-in fade-in ${
@@ -801,8 +813,19 @@ export default function ExplorerPage() {
         )}
 
         {/* ACTIVE DATASET PREVIEW TABLE */}
-        {activeDataset && (
-          <div className="rounded-2xl border border-border bg-card overflow-hidden space-y-0 shadow-sm">
+        {activeDataset ? (
+          <div className="space-y-3">
+            <ContextTip
+              id="explorer-preview-persistence"
+              title="Dataset Preview & Local Persistence"
+              learnMoreTab="persistence"
+              learnMoreText="Persistence guide"
+              variant="violet"
+            >
+              The table below displays sample records. The full dataset is saved in your browser&apos;s IndexedDB (<code className="font-mono text-emerald-500">OpenDataLensDB</code>), enabling offline chart rendering, quality auditing, and model training without re-uploading.
+            </ContextTip>
+
+            <div className="rounded-2xl border border-border bg-card overflow-hidden space-y-0 shadow-sm">
             {/* Table Header Bar */}
             <div className="p-4 sm:p-5 bg-muted/40 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-0.5">
@@ -879,7 +902,20 @@ export default function ExplorerPage() {
               <span>Total cells: {(activeDataset.total_rows * activeDataset.total_cols).toLocaleString()}</span>
             </div>
           </div>
-        )}
+        </div>
+      ) : !loading ? (
+        <div className="p-8 rounded-2xl border-2 border-dashed border-border bg-card/40 text-center space-y-3">
+          <div className="size-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto">
+            <Database className="size-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-semibold text-sm text-foreground">Your workspace is ready</h3>
+            <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+              Upload a dataset (CSV, Excel, JSON, PDF, SQL) or choose one of the curated benchmarks above to begin exploratory analysis.
+            </p>
+          </div>
+        </div>
+      ) : null}
       </div>
 
       {/* Floating Command Dock */}

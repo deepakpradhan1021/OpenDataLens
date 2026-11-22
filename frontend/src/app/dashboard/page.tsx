@@ -127,9 +127,9 @@ export default function DashboardPage() {
               <Database className="w-7 h-7" />
             </div>
             <div className="space-y-2">
-              <h3 className="text-lg font-bold text-foreground">No Dataset Currently Mounted</h3>
+              <h3 className="text-lg font-bold text-foreground">Your workspace is ready</h3>
               <p className="text-xs text-muted-foreground leading-relaxed max-w-sm mx-auto">
-                Mount a curated benchmark, search public Hugging Face repositories, or upload a local CSV to populate your workspace.
+                Upload a dataset or try one of our sample datasets to begin exploring and analyzing data.
               </p>
             </div>
             <div className="pt-2">
