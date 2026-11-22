@@ -42,10 +42,10 @@ test.describe("OpenDataLens End-to-End Suite", () => {
     const uploadTab = page.getByRole("button", { name: /Upload File/i });
     await uploadTab.click();
     await expect(page.getByText(/Drag & Drop or Upload Dataset/i)).toBeVisible();
-    await expect(page.getByText(".xlsx, .xls")).toBeVisible();
-    await expect(page.getByText(".json, .jsonl")).toBeVisible();
-    await expect(page.getByText(".pdf")).toBeVisible();
-    await expect(page.getByText(".sql")).toBeVisible();
+    await expect(page.getByText(".xlsx, .xls").first()).toBeVisible();
+    await expect(page.getByText(".json, .jsonl").first()).toBeVisible();
+    await expect(page.getByText(".pdf").first()).toBeVisible();
+    await expect(page.getByText(".sql").first()).toBeVisible();
 
     // Switch back to Curated tab, wait for curated dataset card and click Mount/Reload
     const curatedTab = page.getByRole("button", { name: /Curated Benchmarks/i });
@@ -64,9 +64,9 @@ test.describe("OpenDataLens End-to-End Suite", () => {
     await expect(page.getByRole("heading", { name: /Data Quality Intelligence/i })).toBeVisible({ timeout: 10000 });
 
     // Verify completeness metric card
-    await expect(page.getByText("Completeness Score")).toBeVisible();
-    await expect(page.getByText("Duplicate Rows")).toBeVisible();
-    await expect(page.getByText("Features Audited")).toBeVisible();
+    await expect(page.getByText("Completeness Score").first()).toBeVisible();
+    await expect(page.getByText("Duplicate Rows").first()).toBeVisible();
+    await expect(page.getByText("Features Audited").first()).toBeVisible();
   });
 
   test("4. ML Studio configures and runs model training workflow", async ({ page }) => {

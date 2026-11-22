@@ -80,10 +80,10 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     await expect(page.getByRole("heading", { name: "Data Quality Intelligence" })).toBeVisible({ timeout: 20000 });
 
     // Check KPI metrics
-    await expect(page.getByText("Completeness Score")).toBeVisible();
-    await expect(page.getByText("Duplicate Rows")).toBeVisible();
-    await expect(page.getByText("Features Audited")).toBeVisible();
-    await expect(page.getByText("Memory Footprint")).toBeVisible();
+    await expect(page.getByText("Completeness Score").first()).toBeVisible();
+    await expect(page.getByText("Duplicate Rows").first()).toBeVisible();
+    await expect(page.getByText("Features Audited").first()).toBeVisible();
+    await expect(page.getByText("Memory Footprint").first()).toBeVisible();
 
     // Check Feature Distribution Inspector
     await expect(page.getByText("Feature Distribution Inspector")).toBeVisible();

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Sparkles,
@@ -85,6 +85,8 @@ export function OnboardingTour() {
   const router = useRouter();
   const [isVisible, setIsVisible] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   // Initial check: show if not previously seen
   useEffect(() => {
@@ -116,6 +118,17 @@ export function OnboardingTour() {
     try {
       localStorage.setItem("opendatalens_tour_seen", "true");
     } catch {}
+    if (previousFocusRef.current) {
+      if (document.contains(previousFocusRef.current)) {
+        previousFocusRef.current.focus();
+      } else {
+        const fallback = document.querySelector<HTMLElement>(
+          'button[aria-label="Options and system status"], header button'
+        );
+        fallback?.focus();
+      }
+      previousFocusRef.current = null;
+    }
   }, []);
 
   const handleFinish = useCallback(() => {
@@ -123,13 +136,53 @@ export function OnboardingTour() {
     router.push("/explorer");
   }, [handleClose, router]);
 
-  // Keyboard navigation: Escape key closes the tour
+  // Focus restoration & initial focus setting
+  useEffect(() => {
+    if (isVisible) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      const timer = setTimeout(() => {
+        const nextBtn = dialogRef.current?.querySelector<HTMLElement>("[data-testid='tour-next-btn']");
+        if (nextBtn) {
+          nextBtn.focus();
+        } else {
+          const firstFocusable = dialogRef.current?.querySelector<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          );
+          firstFocusable?.focus();
+        }
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isVisible]);
+
+  // Keyboard navigation: Escape key closes the tour, Tab traps focus
   useEffect(() => {
     if (!isVisible) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         handleClose();
+      } else if (e.key === "Tab") {
+        if (!dialogRef.current) return;
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
 
@@ -153,7 +206,10 @@ export function OnboardingTour() {
       data-testid="onboarding-tour"
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
-      <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-2xl space-y-6 relative animate-in zoom-in-95 duration-150">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-lg rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-2xl space-y-6 relative animate-in zoom-in-95 duration-150"
+      >
         {/* Close Button */}
         <button
           type="button"

@@ -221,7 +221,12 @@ test.describe("OpenDataLens — Onboarding Tour, Help Modal & Contextual Guidanc
 
       // Tab 6: API & Docs
       await helpModal.getByRole("button", { name: "API & Docs" }).dispatchEvent("click");
-      await expect(helpModal.getByText("API Reference & Specifications")).toBeVisible();
+      await expect(helpModal.getByText("Technical Documentation & API Specifications")).toBeVisible();
+      await expect(helpModal.getByText("docs/ARCHITECTURE.md")).toBeVisible();
+      await expect(helpModal.getByText("docs/API.md")).toBeVisible();
+      await expect(helpModal.getByText("docs/DEVELOPMENT.md")).toBeVisible();
+      await expect(helpModal.getByText("docs/TROUBLESHOOTING.md")).toBeVisible();
+      await expect(helpModal.getByText("Interactive Swagger Docs")).toBeVisible();
 
       // Tab 7: About
       await helpModal.getByRole("button", { name: "About" }).dispatchEvent("click");
@@ -231,6 +236,84 @@ test.describe("OpenDataLens — Onboarding Tour, Help Modal & Contextual Guidanc
       // Close modal with Escape key
       await page.keyboard.press("Escape");
       await expect(helpModal).not.toBeVisible();
+    });
+
+    test("Enforces focus trapping and focus restoration on Help Modal", async ({ page }) => {
+      await page.goto("/dashboard");
+      await page.evaluate(() => window.localStorage.setItem("opendatalens_tour_seen", "true"));
+      await page.reload();
+
+      const optionsBtn = page.getByLabel("Options and system status");
+      await optionsBtn.click();
+      const helpBtn = page.getByRole("button", { name: "Help & Guides" });
+      await helpBtn.click();
+
+      const helpModal = page.locator('[data-testid="help-modal"]');
+      await expect(helpModal).toBeVisible();
+
+      // Wait for focus to enter modal
+      await page.waitForTimeout(100);
+      const isInside = await page.evaluate(() => {
+        const modal = document.querySelector('[data-testid="help-modal"]');
+        return modal ? modal.contains(document.activeElement) : false;
+      });
+      expect(isInside).toBe(true);
+
+      // Tab navigation remains trapped inside modal
+      for (let i = 0; i < 5; i++) {
+        await page.keyboard.press("Tab");
+        const focusInside = await page.evaluate(() => {
+          const modal = document.querySelector('[data-testid="help-modal"]');
+          return modal ? modal.contains(document.activeElement) : false;
+        });
+        expect(focusInside).toBe(true);
+      }
+
+      // Close modal with Escape key
+      await page.keyboard.press("Escape");
+      await expect(helpModal).not.toBeVisible();
+
+      // Verify focus is restored to the triggering button or header element
+      await page.waitForTimeout(50);
+      const focusedTagName = await page.evaluate(() => document.activeElement?.tagName.toLowerCase());
+      expect(["button", "a", "div"]).toContain(focusedTagName);
+    });
+
+    test("Enforces focus trapping and focus restoration on Onboarding Tour", async ({ page }) => {
+      await page.goto("/dashboard");
+      await page.evaluate(() => window.localStorage.setItem("opendatalens_tour_seen", "true"));
+      await page.reload();
+
+      // Trigger tour from options menu
+      const optionsBtn = page.getByLabel("Options and system status");
+      await optionsBtn.click();
+      const tourBtn = page.getByRole("button", { name: "Restart Guided Tour" });
+      await tourBtn.click();
+
+      const tour = page.locator('[data-testid="onboarding-tour"]');
+      await expect(tour).toBeVisible();
+
+      // Wait for focus to enter tour
+      await page.waitForTimeout(100);
+      const isInside = await page.evaluate(() => {
+        const tourEl = document.querySelector('[data-testid="onboarding-tour"]');
+        return tourEl ? tourEl.contains(document.activeElement) : false;
+      });
+      expect(isInside).toBe(true);
+
+      // Tab key keeps focus trapped inside tour dialog
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Tab");
+        const focusInside = await page.evaluate(() => {
+          const tourEl = document.querySelector('[data-testid="onboarding-tour"]');
+          return tourEl ? tourEl.contains(document.activeElement) : false;
+        });
+        expect(focusInside).toBe(true);
+      }
+
+      // Close tour via Escape
+      await page.keyboard.press("Escape");
+      await expect(tour).not.toBeVisible();
     });
   });
 

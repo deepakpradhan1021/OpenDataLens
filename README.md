@@ -5,13 +5,13 @@
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
 [![Pytest Suite](https://img.shields.io/badge/Pytest-203%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-43%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-48%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
 *Discover, profile, transform, visualize, evaluate, explain, and benchmark machine learning models with zero data leakage.*
 
-[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Interactive Swagger API Docs**](https://opendatalens.onrender.com/docs) • [**System Health**](https://opendatalens.onrender.com/api/health) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md)
+[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**REST API Reference**](docs/API.md) • [**Developer Guide**](docs/DEVELOPMENT.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md) • [**Swagger UI**](https://opendatalens.onrender.com/docs)
 
 </div>
 
@@ -172,11 +172,14 @@ python -m pytest -v
 ============================= 203 passed in 75.44s =============================
 ```
 
-### Frontend Playwright Suites (43+ Tests)
+### Frontend Playwright Suites (48 Core Tests across 4 Suites)
 ```bash
 cd frontend
 
-# Header navigation & responsive viewports (22 tests)
+# Onboarding tour, help center & focus accessibility (16 tests)
+npx playwright test tests/onboarding-and-help.spec.ts
+
+# Header navigation & responsive viewports across 6 breakpoints (11 tests)
 npx playwright test tests/header-navigation.spec.ts
 
 # IndexedDB persistence & offline consistency (10 tests)

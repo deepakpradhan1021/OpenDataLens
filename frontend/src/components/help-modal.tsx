@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   HelpCircle,
   X,
@@ -30,6 +30,8 @@ interface HelpModalProps {
 
 export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
   const [activeTab, setActiveTab] = useState<HelpTab>(initialTab || "getting-started");
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (initialTab && isOpen) {
@@ -37,19 +39,81 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
     }
   }, [initialTab, isOpen]);
 
-  // Escape key listener
+  // Focus management: capture previous focus and set initial focus on open; restore on close
+  useEffect(() => {
+    if (isOpen) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl !== document.body) {
+        previousFocusRef.current = activeEl;
+      } else {
+        previousFocusRef.current = document.querySelector<HTMLElement>(
+          'button[aria-label="Options and system status"], header button'
+        );
+      }
+      const timer = setTimeout(() => {
+        const firstFocusable = modalRef.current?.querySelector<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        firstFocusable?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    } else if (previousFocusRef.current && previousFocusRef.current !== document.body) {
+      if (document.contains(previousFocusRef.current)) {
+        previousFocusRef.current.focus();
+      } else {
+        // Fallback: if dropdown closed and unmounted trigger, focus the Options menu button
+        const fallback = document.querySelector<HTMLElement>(
+          'button[aria-label="Options and system status"], header button'
+        );
+        fallback?.focus();
+      }
+      previousFocusRef.current = null;
+    }
+  }, [isOpen]);
+
+  const handleCloseModal = useCallback(() => {
+    const target =
+      previousFocusRef.current && previousFocusRef.current !== document.body && document.contains(previousFocusRef.current)
+        ? previousFocusRef.current
+        : document.querySelector<HTMLElement>('button[aria-label="Options and system status"], header button');
+    onClose();
+    setTimeout(() => target?.focus(), 20);
+  }, [onClose]);
+
+  // Keyboard navigation: Escape key closes the modal, Tab key traps focus
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        e.preventDefault();
+        handleCloseModal();
+      } else if (e.key === "Tab") {
+        if (!modalRef.current) return;
+        const focusable = modalRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === first || !modalRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last || !modalRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleCloseModal]);
 
   if (!isOpen) return null;
 
@@ -61,7 +125,10 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
       data-testid="help-modal"
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
     >
-      <div className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150">
+      <div
+        ref={modalRef}
+        className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-border bg-muted/20">
           <div className="flex items-center gap-2.5">
@@ -77,7 +144,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="Close help modal"
             className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus:outline-none"
           >
@@ -267,7 +334,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                     <span>Data Drift (/drift) &amp; Reports (/reports)</span>
                   </div>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    On-demand statistical Population Stability Index (PSI) &amp; Kolmogorov-Smirnov distribution checks, 6-sheet Excel dossiers, executive publication PDFs, and project backups.
+                    On-demand statistical Population Stability Index (PSI), Kolmogorov-Smirnov (KS), and Total Variation Distance (TVD) distribution checks, 6-sheet Excel dossiers, executive publication PDFs, and project backups.
                   </p>
                 </div>
               </div>
@@ -382,44 +449,128 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
           )}
 
           {activeTab === "api" && (
-            <div className="space-y-3">
-              <h3 className="font-semibold text-sm text-foreground">API Reference &amp; Specifications</h3>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                OpenDataLens provides open FastAPI Swagger documentation, architecture blueprints, and local development guides.
-              </p>
+            <div className="space-y-3.5">
+              <div>
+                <h3 className="font-semibold text-sm text-foreground">Technical Documentation &amp; API Specifications</h3>
+                <p className="text-muted-foreground text-xs leading-relaxed mt-0.5">
+                  OpenDataLens provides 4 comprehensive Markdown manuals in the repository, along with live FastAPI Swagger documentation and system health diagnostics.
+                </p>
+              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <a
-                  href="https://opendatalens.onrender.com/docs"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="p-3 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-center justify-between group"
-                >
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-foreground flex items-center gap-1.5">
-                      <Terminal className="size-3.5 text-emerald-500" />
-                      <span>Swagger API Docs</span>
+              {/* Core Markdown Documentation Manuals */}
+              <div className="space-y-2">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Repository Documentation Guides</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/ARCHITECTURE.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <Layers className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/ARCHITECTURE.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        5 Mermaid diagrams, session HMAC tokens, and IndexedDB persistence specs.
+                      </p>
                     </div>
-                    <span className="text-[10px] text-muted-foreground">Interactive REST documentation</span>
-                  </div>
-                  <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground" />
-                </a>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
 
-                <a
-                  href="https://github.com/deepakpradhan1021/OpenDataLens"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="p-3 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-center justify-between group"
-                >
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-foreground flex items-center gap-1.5">
-                      <BookOpen className="size-3.5 text-emerald-500" />
-                      <span>GitHub Repository</span>
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/API.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <Terminal className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/API.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Full REST reference for all 12 FastAPI routers with scoped authentication matrix.
+                      </p>
                     </div>
-                    <span className="text-[10px] text-muted-foreground">Source code &amp; documentation</span>
-                  </div>
-                  <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground" />
-                </a>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
+
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/DEVELOPMENT.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <BookOpen className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/DEVELOPMENT.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Local developer setup, dual FastAPI/Next.js services, testing &amp; contribution guide.
+                      </p>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
+
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/TROUBLESHOOTING.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <AlertTriangle className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/TROUBLESHOOTING.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Render 50s cold-start spinups, 25MB upload limits, and IndexedDB quota recovery.
+                      </p>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Live Endpoints & External Repositories */}
+              <div className="space-y-2 pt-1 border-t border-border/60">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Live API Endpoints &amp; Source</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <a
+                    href="https://opendatalens.onrender.com/docs"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-center justify-between group"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <Terminal className="size-3.5 text-emerald-500" />
+                        <span>Interactive Swagger Docs</span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">Test endpoints in browser via /docs</span>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground" />
+                  </a>
+
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-center justify-between group"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <BookOpen className="size-3.5 text-emerald-500" />
+                        <span>GitHub Repository</span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">Full source code, issues &amp; releases</span>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground" />
+                  </a>
+                </div>
               </div>
             </div>
           )}
