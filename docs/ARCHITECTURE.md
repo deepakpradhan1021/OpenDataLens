@@ -296,15 +296,37 @@ flowchart TD
 
 ---
 
-## 10. Production Telemetry & Security Boundaries
+## 10. Production Telemetry, Structured Logging & Audit Architecture
 
 ```mermaid
-flowchart LR
-    subgraph TelemetryCollector["In-Memory Telemetry Engine (core/telemetry.py)"]
-        RING["500-Item Circular Latency Buffer"]
+flowchart TD
+    subgraph ClientReq["Incoming Request / Response Cycle"]
+        REQ["API Request with X-Request-ID"]
+        MIDDLEWARE["Telemetry & Logging Middleware"]
+        REQ --> MIDDLEWARE
+    end
+
+    subgraph MonitoringCore["Operational Monitoring & Structured Logging"]
+        RING["500-Item Circular Latency Buffer (core/telemetry.py)"]
         RSS["Linux /proc/self/status Process RSS RAM"]
-        CPU["Process CPU Utilization %"]
-        ERR["HTTP Status & Error Counter"]
+        RPM["Rolling 60s Request Throughput & Error Rates (4xx/5xx %)"]
+        JSON_LOG["Structured JSON Formatter (backend/api/logging_config.py)"]
+        SCRUB["Credential & Log Injection Redactor (CWE-117)"]
+        
+        MIDDLEWARE --> RING
+        MIDDLEWARE --> RSS
+        MIDDLEWARE --> RPM
+        MIDDLEWARE --> JSON_LOG
+        JSON_LOG --> SCRUB
+    end
+
+    subgraph AuditEngine["Structured Audit Logging (core/audit_logger.py)"]
+        BUFFER["300-Item Bounded In-Memory Audit Buffer"]
+        SCHEMA["Strict Event Schema (Event ID, UTC Time, Actor, Action, Target, Outcome, Request ID)"]
+        PRIVACY["Zero Raw Data & Masked Session IDs"]
+        
+        BUFFER --> SCHEMA
+        BUFFER --> PRIVACY
     end
 
     subgraph AdminSecurity["Admin Guardrails (/api/admin)"]
@@ -313,12 +335,16 @@ flowchart LR
         PROXY["Trusted Reverse-Proxy Validation (Render Right-to-Left)"]
     end
 
-    TelemetryCollector --> AdminSecurity
-    AdminSecurity -->|Authorized Admin Key| ADMIN_PORTAL["/admin Portal"]
+    MIDDLEWARE -.->|Lifecycle Mutations| BUFFER
+    AdminSecurity -->|Authorized Admin Key| ADMIN_PORTAL["Admin Center (/admin)"]
+    MonitoringCore --> ADMIN_PORTAL
+    AuditEngine --> ADMIN_PORTAL
 ```
 
-### Security Guardrails
+### Security & Operational Guardrails
 1. **Reverse-Proxy Chain Validation:** Resolves client IPs right-to-left through verified proxy CIDRs (Render edge proxies). Untrusted peers injecting fabricated forwarded headers fail closed.
-2. **Rate Limiting & Lockout:** 5 consecutive failed administrative access attempts trigger a 15-minute IP lockout.
+2. **Rate Limiting & Lockout:** 5 consecutive failed administrative access attempts trigger a 15-minute IP lockout and emit an `admin_auth_failed` audit event.
 3. **Fail-Closed Configuration:** If `OPENDATALENS_ADMIN_KEY` is not configured, admin endpoints return HTTP 503 Service Unavailable, preventing unauthorized access.
-4. **Zero Secret Leakage:** Telemetry payloads omit internal file paths, credentials, and raw dataset contents.
+4. **Structured JSON Logging & CWE-117 Protection:** All container log lines are emitted as structured JSON with UTC timestamp, log level, request ID, duration, status, and masked session reference. CR/LF characters are stripped to prevent log injection.
+5. **Zero Secret & Zero Raw Dataset Leakage:** Passwords, API keys, admin secrets, and raw dataset contents are scrubbed by automated sanitizers before log or audit persistence. Session IDs are masked (`sess_9f8e...3210`).
+6. **Bounded In-Memory Footprint:** Latency ring buffer (500 items), request timestamp deque (2,000 items), and audit log buffer (300 items) consume $<2.5\text{ MB}$ total memory, ensuring absolute safety on Render's 512 MB RAM container.

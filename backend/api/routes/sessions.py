@@ -15,6 +15,7 @@ from backend.api.security import (
     is_valid_raw_session_id,
     sign_session_id
 )
+from core.audit_logger import audit_logger, AuditEventType
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
@@ -71,6 +72,14 @@ def initialize_guest_session(
     sess = generate_server_session()
     response.headers["X-Session-ID"] = sess["session_token"]
     response.headers["X-Session-Created"] = "true"
+    audit_logger.record_event(
+        event_type=AuditEventType.SESSION_START,
+        actor_category="guest_session",
+        action="Initialized guest session",
+        target_resource=sess.get("session_id"),
+        outcome="success",
+        session_id=sess.get("session_id"),
+    )
     return SessionInitResponse(**sess)
 
 

@@ -19,6 +19,7 @@ from core.project_store import (
     export_project_bundle,
     import_project_bundle
 )
+from core.audit_logger import audit_logger, AuditEventType
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -68,6 +69,15 @@ def save_current_project(req: SaveProjectRequest):
             name=req.name,
             description=req.description or "",
             project_id=req.project_id
+        )
+        audit_logger.record_event(
+            event_type=AuditEventType.PROJECT_CREATE,
+            actor_category="guest_session",
+            action=f"Saved project '{req.name}'",
+            target_resource=project.get("id"),
+            outcome="success",
+            session_id=req.session_id,
+            metadata={"name": req.name},
         )
         return {"status": "success", "project": project}
     except ValueError as e:
@@ -123,6 +133,14 @@ def remove_project(
 
     if not success:
         raise HTTPException(status_code=404, detail="Project not found, already deleted, or access denied.")
+    audit_logger.record_event(
+        event_type=AuditEventType.PROJECT_DELETE,
+        actor_category="guest_session",
+        action=f"Deleted project '{project_id}'",
+        target_resource=project_id,
+        outcome="success",
+        session_id=sid,
+    )
     return {"status": "success", "message": f"Project '{project_id}' deleted."}
 
 

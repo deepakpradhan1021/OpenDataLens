@@ -4,14 +4,14 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-203%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-48%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-220%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-51%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
 *Discover, profile, transform, visualize, evaluate, explain, and benchmark machine learning models with zero data leakage.*
 
-[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**REST API Reference**](docs/API.md) • [**Developer Guide**](docs/DEVELOPMENT.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md) • [**Swagger UI**](https://opendatalens.onrender.com/docs)
+[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**REST API Reference**](docs/API.md) • [**Monitoring Guide**](docs/MONITORING.md) • [**Developer Guide**](docs/DEVELOPMENT.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md) • [**Swagger UI**](https://opendatalens.onrender.com/docs)
 
 </div>
 
@@ -164,15 +164,15 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (203 Tests)
+### Backend Pytest Suite (220 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-============================= 203 passed in 75.44s =============================
+============================= 220 passed in 96.94s =============================
 ```
 
-### Frontend Playwright Suites (48 Core Tests across 4 Suites)
+### Frontend Playwright Suites (51 Core Tests across 5 Suites)
 ```bash
 cd frontend
 
@@ -187,6 +187,9 @@ npx playwright test tests/offline-consistency.spec.ts
 
 # End-to-end integration flows (11 tests)
 npx playwright test tests/e2e.spec.ts
+
+# Administrative monitoring & audit log portal (3 tests)
+npx playwright test tests/admin-monitoring.spec.ts
 ```
 
 ### Static Analysis & Build Verification

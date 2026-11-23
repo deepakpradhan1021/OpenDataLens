@@ -63,42 +63,146 @@ Returns live operational health, container memory usage, uptime, and request thr
 
 ## 3. Administrative Router (`/api/admin`)
 
-Requires `X-Admin-Key` header and valid reverse-proxy peer verification.
+Requires `X-Admin-Key` header (or `Authorization: Bearer <key>`) and valid reverse-proxy peer verification (`TRUSTED_PROXIES` enforcement with fail-closed right-to-left traversal).
 
 ### `GET /api/admin/verify`
-Validates administrative credentials using constant-time HMAC comparison.
+Validates administrative credentials using constant-time HMAC comparison and records an audit event.
 - **Headers:** `X-Admin-Key: <key>`
-- **Response `200 OK`:** `{"status": "authorized"}`
-- **Response `401 Unauthorized`:** `{"error": "Unauthorized", "detail": "Invalid administrative key."}`
-- **Response `429 Too Many Requests`:** `{"error": "TooManyRequests", "detail": "Too many failed attempts. Locked out for 15 minutes."}`
+- **Response `200 OK`:** `{"status": "authenticated", "message": "Admin authorization verified successfully."}`
+- **Response `401 Unauthorized`:** `{"error": "Unauthorized", "detail": "Invalid or missing admin key."}`
+- **Response `429 Too Many Requests`:** `{"error": "TooManyRequests", "detail": "Too many failed admin authentication attempts. IP locked for 900 seconds."}`
+- **Response `503 Service Unavailable`:** `{"error": "ServiceUnavailable", "detail": "Admin telemetry is disabled. OPENDATALENS_ADMIN_KEY is not configured on the server."}`
 
 ### `GET /api/admin/telemetry`
-Returns in-memory operational metrics from the bounded 500-item circular buffer.
+Returns complete, sanitized production telemetry snapshot including process RSS memory, CPU core load, latency percentiles, throughput, error rates, and audit summary.
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:**
 ```json
 {
-  "current_ram_mb": 168.4,
-  "peak_ram_mb": 242.1,
-  "buffer_size": 182,
-  "max_buffer_size": 500,
-  "recent_events": [
-    {
-      "timestamp": "2026-11-22T18:55:00Z",
-      "event_type": "dataset_upload",
-      "duration_ms": 142.8,
-      "ram_mb": 168.4,
-      "status": "success"
+  "timestamp": "2026-11-23T10:00:00.000000+00:00",
+  "uptime_seconds": 3600,
+  "system": {
+    "memory_rss_mb": 223.11,
+    "memory_status": "healthy",
+    "memory_warning_threshold_mb": 350.0,
+    "memory_critical_threshold_mb": 450.0,
+    "cpu_percent": 3.5,
+    "platform": "linux",
+    "active_jobs": 0,
+    "active_sessions": 2,
+    "last_health_check": "2026-11-23T09:59:45.123456+00:00"
+  },
+  "requests": {
+    "total": 1420,
+    "status_distribution": {
+      "2xx": 1380,
+      "3xx": 10,
+      "4xx": 25,
+      "5xx": 5
+    },
+    "throughput_per_minute": 23.67,
+    "rolling_requests_per_minute": 28,
+    "error_rates": {
+      "4xx_percent": 1.76,
+      "5xx_percent": 0.35,
+      "total_percent": 2.11
     }
-  ]
+  },
+  "latency": {
+    "count": 500,
+    "min_ms": 1.2,
+    "avg_ms": 14.8,
+    "p50_ms": 11.5,
+    "p95_ms": 32.0,
+    "p99_ms": 68.5,
+    "max_ms": 115.0
+  },
+  "slow_endpoints": [
+    {
+      "route": "/api/datasets/upload-file",
+      "count": 45,
+      "avg_latency_ms": 42.1,
+      "max_latency_ms": 115.0,
+      "errors": 2
+    }
+  ],
+  "events": {
+    "api_failures": 5,
+    "upload_failures": 2
+  },
+  "limits": {
+    "max_upload_size_mb": 25,
+    "session_ttl_hours": 24,
+    "render_ram_limit_mb": 512
+  },
+  "audit_summary": {
+    "total_events": 48,
+    "success_count": 45,
+    "failure_count": 3,
+    "by_type": {
+      "dataset_upload": 12,
+      "session_start": 28,
+      "admin_auth_failed": 3,
+      "report_generate": 5
+    },
+    "buffer_max_size": 300
+  }
 }
 ```
 
-### `POST /api/admin/reset-circuit-breaker`
-Resets the five-failure administrative lockout timer for the verified client IP.
+### `POST /api/admin/metrics/reset`
+Resets the latency circular buffer, status counters, and route-level metrics.
+- **Headers:** `X-Admin-Key: <key>`
+- **Response `200 OK`:** `{"status": "reset", "message": "Telemetry metrics and buffers have been successfully reset."}`
 
-### `POST /api/admin/clear-cache`
-Clears stale in-memory datasets and terminated ML job artifacts.
+### `GET /api/admin/audit-logs`
+Returns filterable, paginated audit records from the bounded in-memory audit store.
+- **Headers:** `X-Admin-Key: <key>`
+- **Query Parameters:**
+  - `event_type` *(optional)*: Filter by event type (e.g. `dataset_upload`, `admin_auth_failed`, `report_generate`).
+  - `outcome` *(optional)*: Filter by outcome (`success` or `failure`).
+  - `actor_category` *(optional)*: Filter by actor (`guest_session`, `admin`, `system`).
+  - `limit` *(optional, default 50, max 100)*: Maximum records per page.
+  - `offset` *(optional, default 0)*: Zero-based record offset.
+- **Response `200 OK`:**
+```json
+{
+  "status": "ok",
+  "events": [
+    {
+      "event_id": "c1f7a4e2-6b93-4a11-8e55-3d9a1f72e8bc",
+      "timestamp": "2026-11-23T09:55:00.123456+00:00",
+      "event_type": "dataset_upload",
+      "actor_category": "guest_session",
+      "session_ref": "sess_9f8e...3210",
+      "action": "Uploaded dataset 'sales_q4.csv'",
+      "target_resource": "sales_q4.csv",
+      "outcome": "success",
+      "request_id": "req-9876-abcd",
+      "metadata": {
+        "filename": "sales_q4.csv",
+        "rows": 1250,
+        "cols": 14,
+        "size_bytes": 148200
+      }
+    }
+  ],
+  "total": 48,
+  "limit": 50,
+  "offset": 0,
+  "summary": {
+    "total_events": 48,
+    "success_count": 45,
+    "failure_count": 3,
+    "buffer_max_size": 300
+  }
+}
+```
+
+### `POST /api/admin/audit-logs/clear`
+Prunes the in-memory audit log buffer and logs an `admin_audit_clear` event as the initial post-clear entry.
+- **Headers:** `X-Admin-Key: <key>`
+- **Response `200 OK`:** `{"status": "cleared", "message": "Audit event buffer successfully pruned."}`
 
 ---
 

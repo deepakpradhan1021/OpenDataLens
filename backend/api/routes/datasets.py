@@ -9,6 +9,7 @@ import numpy as np
 
 from backend.api.session_store import store
 from core.telemetry import telemetry_collector
+from core.audit_logger import audit_logger, AuditEventType
 from backend.api.models import (
     CuratedDatasetItem,
     LoadCuratedRequest,
@@ -178,8 +179,31 @@ async def upload_file(
         store.set_dataset(session_id, df, meta)
         analysis = analyze_data_quality(df)
         store.set_quality_analysis(session_id, analysis)
+        audit_logger.record_event(
+            event_type=AuditEventType.DATASET_UPLOAD,
+            actor_category="guest_session",
+            action=f"Uploaded dataset '{file.filename}'",
+            target_resource=meta.get("id") or file.filename,
+            outcome="success",
+            session_id=session_id,
+            metadata={
+                "filename": file.filename,
+                "rows": int(len(df)),
+                "cols": int(len(df.columns)),
+                "size_bytes": len(content),
+            },
+        )
         return build_preview_response(df, meta, session_id)
     except Exception as e:
+        audit_logger.record_event(
+            event_type=AuditEventType.DATASET_UPLOAD,
+            actor_category="guest_session",
+            action=f"Failed dataset upload for '{file.filename}'",
+            target_resource=file.filename,
+            outcome="failure",
+            session_id=session_id,
+            metadata={"error": str(e)},
+        )
         raise HTTPException(status_code=400, detail=f"Failed to process uploaded file: {str(e)}")
 
 
@@ -195,6 +219,14 @@ async def upload_csv(
 def clear_workspace(session_id: str = Query("default")):
     """Clear all loaded datasets, models, evaluations, and jobs for the active workspace."""
     cleared = store.clear_session(session_id)
+    audit_logger.record_event(
+        event_type=AuditEventType.DATASET_DELETE,
+        actor_category="guest_session",
+        action="Cleared workspace and active dataset",
+        target_resource=session_id,
+        outcome="success",
+        session_id=session_id,
+    )
     return {
         "status": "cleared",
         "session_id": session_id,

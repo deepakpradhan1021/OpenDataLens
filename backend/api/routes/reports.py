@@ -20,6 +20,7 @@ from core.report_generator import (
     generate_project_state_json
 )
 from core.evaluator import get_best_model_summary
+from core.audit_logger import audit_logger, AuditEventType
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
@@ -84,6 +85,16 @@ def download_pdf_report(
     ds_id = dataset_meta.get("id", dataset_meta.get("name", "dataset")).replace(" ", "_")
     filename = f"OpenDataLens_Report_{ds_id}.pdf"
 
+    audit_logger.record_event(
+        event_type=AuditEventType.REPORT_GENERATE,
+        actor_category="guest_session",
+        action=f"Generated PDF report for dataset '{ds_id}'",
+        target_resource=ds_id,
+        outcome="success",
+        session_id=session_id,
+        metadata={"format": "pdf", "size_bytes": len(pdf_bytes)},
+    )
+
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
@@ -137,6 +148,15 @@ def download_html_report(session_id: str = "default", sections: Optional[str] = 
         sections=sec_list
     )
     filename = f"OpenDataLens_Report_{dataset_meta.get('id', 'dataset')}.html"
+    audit_logger.record_event(
+        event_type=AuditEventType.REPORT_GENERATE,
+        actor_category="guest_session",
+        action=f"Generated HTML report for dataset '{dataset_meta.get('id', 'dataset')}'",
+        target_resource=dataset_meta.get("id", "dataset"),
+        outcome="success",
+        session_id=session_id,
+        metadata={"format": "html"},
+    )
     return Response(
         content=html_content,
         media_type="text/html",

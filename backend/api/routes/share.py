@@ -13,6 +13,7 @@ from core.share_store import (
     get_shared_report,
     revoke_share_link
 )
+from core.audit_logger import audit_logger, AuditEventType
 
 router = APIRouter(prefix="/share", tags=["Share"])
 
@@ -39,6 +40,15 @@ def generate_share(req: CreateShareRequest):
             sections=req.sections,
             password=req.password,
             expires_in_hours=req.expires_in_hours
+        )
+        audit_logger.record_event(
+            event_type=AuditEventType.SHARE_CREATE,
+            actor_category="guest_session",
+            action="Created shared report link",
+            target_resource=share_info.get("token"),
+            outcome="success",
+            session_id=req.session_id,
+            metadata={"has_password": bool(req.password), "expires_in_hours": req.expires_in_hours},
         )
         return {"status": "success", "share": share_info}
     except ValueError as e:
@@ -78,6 +88,14 @@ def view_shared_report(
     if status_str == "invalid_password":
         raise HTTPException(status_code=401, detail="Incorrect password for shared report.")
 
+    audit_logger.record_event(
+        event_type=AuditEventType.SHARE_ACCESS,
+        actor_category="guest_session",
+        action=f"Accessed shared report snapshot '{token}'",
+        target_resource=token,
+        outcome="success",
+    )
+
     return result
 
 
@@ -103,6 +121,14 @@ def unlock_shared_report(token: str, req: UnlockShareRequest):
     if status_str == "invalid_password":
         raise HTTPException(status_code=401, detail="Incorrect password for shared report.")
 
+    audit_logger.record_event(
+        event_type=AuditEventType.SHARE_ACCESS,
+        actor_category="guest_session",
+        action=f"Accessed shared report snapshot '{token}'",
+        target_resource=token,
+        outcome="success",
+    )
+
     return result
 
 
@@ -117,4 +143,12 @@ def delete_shared_report(
     success = revoke_share_link(token, session_id=sid)
     if not success:
         raise HTTPException(status_code=404, detail="Shared report not found, already deleted, or access denied.")
+    audit_logger.record_event(
+        event_type=AuditEventType.SHARE_REVOKE,
+        actor_category="guest_session",
+        action=f"Revoked shared report link '{token}'",
+        target_resource=token,
+        outcome="success",
+        session_id=sid,
+    )
     return {"status": "success", "message": "Share link revoked successfully."}

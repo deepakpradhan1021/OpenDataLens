@@ -14,6 +14,7 @@ START_TIME = time.time()
 
 @router.get("/health", response_model=HealthResponse)
 def get_health():
+    telemetry_collector.record_health_check()
     uptime = round(time.time() - START_TIME, 2)
     now_iso = datetime.now(timezone.utc).isoformat()
     active_count = store.get_active_session_count()

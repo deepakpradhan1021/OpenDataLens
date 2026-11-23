@@ -7,8 +7,9 @@ import os
 import ipaddress
 import logging
 from typing import Dict, Any, Optional, List
-from fastapi import APIRouter, Request, HTTPException, status, Header
+from fastapi import APIRouter, Request, HTTPException, status, Header, Query
 from core.telemetry import telemetry_collector
+from core.audit_logger import audit_logger, AuditEventType
 
 logger = logging.getLogger("OpenDataLens.Admin")
 
@@ -170,6 +171,18 @@ def verify_admin_access(request: Request, admin_key: Optional[str]) -> None:
     if success:
         return
 
+    # Record failed admin authentication event in audit log
+    req_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
+    audit_logger.record_event(
+        event_type=AuditEventType.ADMIN_AUTH_FAILED,
+        actor_category="admin",
+        action=f"Failed admin authentication attempt from IP {client_ip} ({reason})",
+        target_resource="/api/admin",
+        outcome="failure",
+        request_id=req_id,
+        metadata={"client_ip": client_ip, "reason": reason},
+    )
+
     if reason == "unconfigured":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -202,6 +215,17 @@ def verify_admin_key_endpoint(
     """
     key = extract_admin_key(request, x_admin_key, authorization)
     verify_admin_access(request, key)
+    req_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
+    client_ip = get_client_ip(request)
+    audit_logger.record_event(
+        event_type=AuditEventType.ADMIN_AUTH_SUCCESS,
+        actor_category="admin",
+        action="Admin session authenticated successfully",
+        target_resource="/api/admin/verify",
+        outcome="success",
+        request_id=req_id,
+        metadata={"client_ip": client_ip},
+    )
     return {"status": "authenticated", "message": "Admin authorization verified successfully."}
 
 
@@ -219,6 +243,8 @@ def get_admin_telemetry(
     verify_admin_access(request, key)
 
     snapshot = telemetry_collector.get_telemetry_snapshot()
+    # Also attach audit summary to telemetry snapshot for quick admin dashboard overview
+    snapshot["audit_summary"] = audit_logger.get_audit_summary()
     return snapshot
 
 
@@ -235,4 +261,67 @@ def reset_admin_metrics(
     verify_admin_access(request, key)
 
     telemetry_collector.reset_metrics()
+    req_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
+    audit_logger.record_event(
+        event_type=AuditEventType.ADMIN_METRICS_RESET,
+        actor_category="admin",
+        action="Telemetry metrics and buffers reset by administrator",
+        target_resource="/api/admin/metrics/reset",
+        outcome="success",
+        request_id=req_id,
+    )
     return {"status": "reset", "message": "Telemetry metrics and buffers have been successfully reset."}
+
+
+@router.get("/audit-logs")
+def get_admin_audit_logs(
+    request: Request,
+    event_type: Optional[str] = Query(None, description="Filter by event type"),
+    outcome: Optional[str] = Query(None, description="Filter by outcome: success or failure"),
+    actor_category: Optional[str] = Query(None, description="Filter by actor: guest_session, admin, system"),
+    limit: int = Query(50, ge=1, le=100, description="Page limit (1-100)"),
+    offset: int = Query(0, ge=0, description="Page offset"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Returns paginated, filterable audit event records.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    events, total = audit_logger.get_events(
+        event_type=event_type,
+        outcome=outcome,
+        actor_category=actor_category,
+        limit=limit,
+        offset=offset,
+    )
+    summary = audit_logger.get_audit_summary()
+
+    return {
+        "status": "ok",
+        "events": events,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "summary": summary,
+    }
+
+
+@router.post("/audit-logs/clear")
+def clear_admin_audit_logs(
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Prunes the in-memory audit event buffer.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    audit_logger.clear_events()
+    return {"status": "cleared", "message": "Audit event buffer successfully pruned."}

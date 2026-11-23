@@ -888,4 +888,33 @@ export const api = {
     );
     return data;
   },
+
+  // Structured Audit Logging (Phase 7.4)
+  getAdminAuditLogs: async (
+    adminKey: string,
+    params?: {
+      event_type?: string;
+      outcome?: string;
+      actor_category?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<any> => {
+    const { data } = await apiClient.get("/admin/audit-logs", {
+      headers: { "X-Admin-Key": adminKey },
+      params,
+    });
+    return data;
+  },
+
+  clearAdminAuditLogs: async (adminKey: string): Promise<{ status: string; message: string }> => {
+    const { data } = await apiClient.post(
+      "/admin/audit-logs/clear",
+      {},
+      {
+        headers: { "X-Admin-Key": adminKey },
+      }
+    );
+    return data;
+  },
 };

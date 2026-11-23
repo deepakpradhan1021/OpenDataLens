@@ -56,6 +56,12 @@ class TelemetryCollector:
         # Latency Ring Buffer
         self._latency_buffer: deque = deque(maxlen=LATENCY_BUFFER_SIZE)
 
+        # Rolling Request Timestamps (for 60s windowed throughput calculation)
+        self._recent_requests: deque = deque(maxlen=2000)
+
+        # Last Successful Health Check Timestamp
+        self._last_health_check_iso: Optional[str] = None
+
         # Status Code Counters
         self._status_counts: Dict[str, int] = defaultdict(int)
 
@@ -210,6 +216,9 @@ class TelemetryCollector:
             # Latency Buffer
             self._latency_buffer.append(round(duration_ms, 2))
 
+            # Rolling Request Timestamps
+            self._recent_requests.append(time.time())
+
             # Status Code Categorization
             category = f"{status_code // 100}xx"
             self._status_counts[category] += 1
@@ -227,6 +236,13 @@ class TelemetryCollector:
             # Event Failures Mapping
             if status_code >= 500:
                 self._event_counters["api_failures"] += 1
+
+    def record_health_check(self) -> None:
+        """
+        Records the timestamp of a successful health check.
+        """
+        with self._lock:
+            self._last_health_check_iso = datetime.now(timezone.utc).isoformat()
 
     def increment_event(self, event_name: str) -> None:
         """
@@ -370,6 +386,8 @@ class TelemetryCollector:
         """
         with self._lock:
             self._latency_buffer.clear()
+            self._recent_requests.clear()
+            self._last_health_check_iso = None
             self._status_counts.clear()
             self._route_metrics.clear()
             for k in self._event_counters:
@@ -392,7 +410,21 @@ class TelemetryCollector:
         cpu_percent = self.get_cpu_percent()
         latency_info = self.get_latency_percentiles()
 
+        # Rolling 60s requests per minute
+        one_min_ago = now - 60.0
+
+        # Retrieve active sessions safely
+        active_sessions = 0
+        try:
+            from backend.api.session_store import store
+            active_sessions = store.get_active_session_count()
+        except Exception:
+            pass
+
         with self._lock:
+            rolling_rpm = sum(1 for ts in self._recent_requests if ts >= one_min_ago)
+            last_health_check = self._last_health_check_iso
+
             # Top slow routes (sorted by max_latency descending, max 10)
             sorted_routes = []
             for path, stats in self._route_metrics.items():
@@ -411,12 +443,18 @@ class TelemetryCollector:
             total_reqs = sum(
                 v for k, v in self._status_counts.items() if k in ("2xx", "3xx", "4xx", "5xx")
             )
+            c_4xx = self._status_counts.get("4xx", 0)
+            c_5xx = self._status_counts.get("5xx", 0)
             status_dist = {
                 "2xx": self._status_counts.get("2xx", 0),
                 "3xx": self._status_counts.get("3xx", 0),
-                "4xx": self._status_counts.get("4xx", 0),
-                "5xx": self._status_counts.get("5xx", 0),
+                "4xx": c_4xx,
+                "5xx": c_5xx,
             }
+
+            rate_4xx = round((c_4xx / total_reqs * 100.0), 2) if total_reqs > 0 else 0.0
+            rate_5xx = round((c_5xx / total_reqs * 100.0), 2) if total_reqs > 0 else 0.0
+            rate_total_err = round(((c_4xx + c_5xx) / total_reqs * 100.0), 2) if total_reqs > 0 else 0.0
 
             events_copy = dict(self._event_counters)
             active_jobs = self._active_jobs
@@ -432,6 +470,8 @@ class TelemetryCollector:
                 "cpu_percent": cpu_percent,
                 "platform": sys.platform,
                 "active_jobs": active_jobs,
+                "active_sessions": active_sessions,
+                "last_health_check": last_health_check,
             },
             "requests": {
                 "total": total_reqs,
@@ -439,6 +479,12 @@ class TelemetryCollector:
                 "throughput_per_minute": round(
                     (total_reqs / (uptime_seconds / 60.0)) if uptime_seconds >= 60 else total_reqs, 2
                 ),
+                "rolling_requests_per_minute": rolling_rpm,
+                "error_rates": {
+                    "4xx_percent": rate_4xx,
+                    "5xx_percent": rate_5xx,
+                    "total_percent": rate_total_err,
+                },
             },
             "latency": latency_info,
             "slow_endpoints": top_routes,

@@ -12,11 +12,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-)
-logger = logging.getLogger("OpenDataLens")
+from backend.api.logging_config import setup_application_logging
+logger = setup_application_logging()
 
 import re
 import uuid
@@ -92,6 +89,7 @@ UUID_OR_HASH_REGEX = re.compile(r"/[a-f0-9-]{8,}(?=/|$)", re.IGNORECASE)
 @app.middleware("http")
 async def telemetry_middleware(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    session_ref = request.headers.get("x-session-id") or request.headers.get("X-Session-ID")
     start_time = time.perf_counter()
 
     # Route template normalization to prevent cardinality explosion
@@ -104,10 +102,38 @@ async def telemetry_middleware(request: Request, call_next):
     except Exception as exc:
         duration_ms = (time.perf_counter() - start_time) * 1000.0
         telemetry_collector.record_request(route_template, 500, duration_ms)
+        extra_err = {
+            "event_name": "http_request_exception",
+            "request_id": request_id,
+            "http_method": request.method,
+            "route": route_template,
+            "status_code": 500,
+            "duration_ms": duration_ms,
+            "session_ref": session_ref,
+            "error_category": exc.__class__.__name__,
+        }
+        logger.exception(f"Unhandled exception on {request.method} {route_template}: {exc}", extra=extra_err)
         raise exc
 
     duration_ms = (time.perf_counter() - start_time) * 1000.0
     telemetry_collector.record_request(route_template, status_code, duration_ms)
+
+    # Structured request completion log
+    extra_log = {
+        "event_name": "http_request_completed",
+        "request_id": request_id,
+        "http_method": request.method,
+        "route": route_template,
+        "status_code": status_code,
+        "duration_ms": duration_ms,
+        "session_ref": session_ref,
+    }
+    if status_code >= 500:
+        logger.error(f"{request.method} {route_template} completed with {status_code} in {duration_ms:.2f}ms", extra=extra_log)
+    elif status_code >= 400:
+        logger.warning(f"{request.method} {route_template} completed with {status_code} in {duration_ms:.2f}ms", extra=extra_log)
+    else:
+        logger.info(f"{request.method} {route_template} completed with {status_code} in {duration_ms:.2f}ms", extra=extra_log)
 
     response.headers["X-Request-ID"] = request_id
     return response
