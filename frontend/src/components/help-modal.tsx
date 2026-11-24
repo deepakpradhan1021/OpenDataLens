@@ -516,6 +516,24 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                   </a>
 
                   <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/DISASTER_RECOVERY.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <HardDrive className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/DISASTER_RECOVERY.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        System DR snapshots, HMAC-signed backups, Zip-Slip defenses, and IndexedDB multi-workspace recovery.
+                      </p>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
+
+                  <a
                     href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/TROUBLESHOOTING.md"
                     target="_blank"
                     rel="noreferrer"

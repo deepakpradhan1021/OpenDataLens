@@ -483,9 +483,81 @@ class IndexedDBStorageService {
       tx.onerror = () => reject(tx.error);
     });
   }
+
+  // --- DISASTER RECOVERY & MULTI-WORKSPACE BACKUP (PHASE 7.5) ---
+
+  public async exportAllWorkspacesBackup(): Promise<string> {
+    const metas = await this.listWorkspaces();
+    const snapshots: CompleteWorkspaceSnapshot[] = [];
+
+    for (const meta of metas) {
+      try {
+        const full = await this.getFullWorkspace(meta.id);
+        if (full) {
+          snapshots.push(full);
+        }
+      } catch (err) {
+        console.warn(`Failed to export workspace ${meta.id}:`, err);
+      }
+    }
+
+    const payload = {
+      version: "1.0.0",
+      platform: "OpenDataLens Client Persistence",
+      exported_at: new Date().toISOString(),
+      total_workspaces: snapshots.length,
+      workspaces: snapshots,
+    };
+
+    return JSON.stringify(payload, null, 2);
+  }
+
+  public async restoreAllWorkspacesBackup(jsonStr: string): Promise<{ restored: number; errors: string[] }> {
+    if (!jsonStr || !jsonStr.trim()) {
+      throw new Error("Empty backup data provided.");
+    }
+
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonStr);
+    } catch {
+      throw new Error("Invalid JSON format in backup file.");
+    }
+
+    const workspaces = Array.isArray(parsed.workspaces) ? parsed.workspaces : [];
+    if (workspaces.length === 0) {
+      return { restored: 0, errors: ["No workspace records found in backup payload."] };
+    }
+
+    let restored = 0;
+    const errors: string[] = [];
+
+    for (const snapshot of workspaces) {
+      try {
+        if (!snapshot.metadata || !snapshot.metadata.id) {
+          errors.push("Skipped invalid workspace snapshot: missing metadata.id");
+          continue;
+        }
+        await this.saveFullWorkspace(snapshot);
+        restored += 1;
+      } catch (err: any) {
+        errors.push(`Failed to restore workspace ${snapshot?.metadata?.id}: ${err.message || String(err)}`);
+      }
+    }
+
+    return { restored, errors };
+  }
 }
 
 export const localDB = new IndexedDBStorageService();
+
+export async function exportAllWorkspacesBackup(): Promise<string> {
+  return localDB.exportAllWorkspacesBackup();
+}
+
+export async function restoreAllWorkspacesBackup(jsonStr: string): Promise<{ restored: number; errors: string[] }> {
+  return localDB.restoreAllWorkspacesBackup(jsonStr);
+}
 
 if (typeof window !== "undefined") {
   (window as any).__opendatalens_localDB = localDB;

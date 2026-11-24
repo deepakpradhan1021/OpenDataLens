@@ -44,6 +44,8 @@ class AuditEventType:
     ADMIN_AUTH_FAILED = "admin_auth_failed"
     ADMIN_METRICS_RESET = "admin_metrics_reset"
     ADMIN_AUDIT_CLEAR = "admin_audit_clear"
+    ADMIN_BACKUP_CREATE = "admin_backup_create"
+    ADMIN_BACKUP_RESTORE = "admin_backup_restore"
 
 
 class AuditLogger:
@@ -117,6 +119,24 @@ class AuditLogger:
             # Audit logging must NEVER fail-crash normal business logic
             logger.warning(f"Failed to record audit event '{event_type}': {exc}")
             return None
+
+    def log_event(
+        self,
+        event_type: str,
+        actor: str = "admin",
+        details: Optional[Dict[str, Any]] = None,
+        outcome: str = "success",
+        **kwargs
+    ) -> Optional[Dict[str, Any]]:
+        """Convenience alias for record_event."""
+        return self.record_event(
+            event_type=event_type,
+            actor_category="admin" if "admin" in str(actor).lower() else "system",
+            action=f"Event {event_type} triggered by {actor}",
+            target_resource=kwargs.get("target_resource", "/api/admin"),
+            outcome=outcome,
+            metadata=details or {},
+        )
 
     def get_events(
         self,

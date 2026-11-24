@@ -17,11 +17,12 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 
 from backend.api.session_store import store
+from core.storage_manager import storage_manager
 
-SHARES_DIR = os.environ.get(
-    "OPENDATALENS_SHARES_DIR",
-    os.path.join(os.path.dirname(os.path.dirname(__file__)), "storage", "shares")
-)
+def _get_shares_dir() -> str:
+    return storage_manager.get_shares_dir()
+
+SHARES_DIR = storage_manager.get_shares_dir()
 
 _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 _lock = threading.RLock()
@@ -33,7 +34,7 @@ LOCKOUT_WINDOW_SECONDS = 900  # 15 minutes
 
 
 def _ensure_dir():
-    os.makedirs(SHARES_DIR, exist_ok=True)
+    os.makedirs(_get_shares_dir(), exist_ok=True)
 
 
 def _check_rate_limit(token: str) -> Optional[int]:
@@ -202,7 +203,7 @@ def create_share_link(
         "report_data": report_payload
     }
 
-    file_path = os.path.join(SHARES_DIR, f"{token}.json")
+    file_path = os.path.join(_get_shares_dir(), f"{token}.json")
     with _lock:
         _atomic_write_json(file_path, share_record)
 
@@ -230,7 +231,7 @@ def get_shared_report(token: str, password: Optional[str] = None) -> Dict[str, A
             "message": "Invalid share token format."
         }
 
-    file_path = os.path.join(SHARES_DIR, f"{token}.json")
+    file_path = os.path.join(_get_shares_dir(), f"{token}.json")
     if not os.path.exists(file_path):
         return {
             "status": "not_found",
@@ -302,7 +303,7 @@ def revoke_share_link(token: str, session_id: Optional[str] = None) -> bool:
     if not token or not token.replace("-", "").replace("_", "").isalnum() or len(token) > 128:
         return False
 
-    file_path = os.path.join(SHARES_DIR, f"{token}.json")
+    file_path = os.path.join(_get_shares_dir(), f"{token}.json")
     with _lock:
         if not os.path.exists(file_path):
             return False

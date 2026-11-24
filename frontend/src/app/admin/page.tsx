@@ -26,8 +26,14 @@ import {
   Database,
   FileSpreadsheet,
   Share2,
+  HardDrive,
+  Download,
+  Upload,
+  Archive,
+  FolderDown,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { exportAllWorkspacesBackup, restoreAllWorkspacesBackup } from "@/lib/indexeddb";
 
 interface TelemetrySnapshot {
   timestamp: string;
@@ -112,7 +118,7 @@ export default function AdminTelemetryPage() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<"telemetry" | "audit">("telemetry");
+  const [activeTab, setActiveTab] = useState<"telemetry" | "audit" | "recovery">("telemetry");
 
   // Telemetry Data
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
@@ -120,6 +126,17 @@ export default function AdminTelemetryPage() {
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(5000); // 5s default
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+
+  // Disaster Recovery & Storage State (Phase 7.5)
+  const [backupStatus, setBackupStatus] = useState<any>(null);
+  const [storageHealth, setStorageHealth] = useState<any>(null);
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [backupActionNotice, setBackupActionNotice] = useState<string | null>(null);
+  const [backupActionError, setBackupActionError] = useState<string | null>(null);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [backupNote, setBackupNote] = useState("");
+  const [clientBackupLoading, setClientBackupLoading] = useState(false);
 
   // Audit Logs State
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
@@ -180,6 +197,136 @@ export default function AdminTelemetryPage() {
     [adminKey, auditFilterType, auditFilterOutcome, auditFilterActor, auditLimit]
   );
 
+  const fetchBackupData = useCallback(async (key?: string) => {
+    const activeKey = key || adminKey;
+    if (!activeKey) return;
+    setBackupLoading(true);
+    setBackupActionError(null);
+    try {
+      const res = await api.getAdminBackupStatus(activeKey);
+      setBackupStatus(res);
+      setStorageHealth(res.storage_health || null);
+    } catch (err: any) {
+      if (err.response?.status === 401 || err.response?.status === 429) {
+        setIsAuthenticated(false);
+        setAuthError(err.response?.data?.detail || "Authentication expired.");
+      } else {
+        setBackupActionError(err.response?.data?.detail || "Failed to load backup status.");
+      }
+    } finally {
+      setBackupLoading(false);
+    }
+  }, [adminKey]);
+
+  const handleCreateBackup = async () => {
+    if (!adminKey) return;
+    setCreatingBackup(true);
+    setBackupActionNotice(null);
+    setBackupActionError(null);
+    try {
+      const res = await api.createAdminBackup(adminKey, backupNote);
+      setBackupActionNotice(`Backup '${res.filename}' created successfully (${res.size_mb} MB).`);
+      setBackupNote("");
+      await fetchBackupData();
+      await fetchAuditLogs(adminKey, 0);
+    } catch (err: any) {
+      setBackupActionError(err.response?.data?.detail || "Failed to create system backup.");
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const handleDownloadBackup = async (filename?: string) => {
+    if (!adminKey) return;
+    try {
+      const blob = await api.downloadAdminBackup(adminKey, filename);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename || "opendatalens_disaster_recovery_backup.zip";
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: any) {
+      setBackupActionError(err.response?.data?.detail || "Failed to download backup archive.");
+    }
+  };
+
+  const handleRestoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !adminKey) return;
+
+    const confirmed = window.confirm(
+      "WARNING: Restoring system state will merge or update projects and shares from the archive. Continue?"
+    );
+    if (!confirmed) {
+      e.target.value = "";
+      return;
+    }
+
+    setRestoringBackup(true);
+    setBackupActionNotice(null);
+    setBackupActionError(null);
+    try {
+      const res = await api.restoreAdminBackup(adminKey, file, true);
+      setBackupActionNotice(
+        `Restoration successful: ${res.projects_restored} projects and ${res.shares_restored} shares restored.`
+      );
+      await fetchBackupData();
+      await fetchTelemetryData();
+      await fetchAuditLogs(adminKey, 0);
+    } catch (err: any) {
+      setBackupActionError(err.response?.data?.detail || "Failed to restore system backup.");
+    } finally {
+      setRestoringBackup(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleExportClientWorkspaces = async () => {
+    setClientBackupLoading(true);
+    try {
+      const jsonStr = await exportAllWorkspacesBackup();
+      const blob = new Blob([jsonStr], { type: "application/json" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `opendatalens_workspaces_backup_${new Date().toISOString().split("T")[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setBackupActionNotice("Client workspace backup exported successfully.");
+    } catch (err: any) {
+      setBackupActionError(`Failed to export client workspaces: ${err.message || String(err)}`);
+    } finally {
+      setClientBackupLoading(false);
+    }
+  };
+
+  const handleRestoreClientWorkspaces = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setClientBackupLoading(true);
+    setBackupActionNotice(null);
+    setBackupActionError(null);
+    try {
+      const text = await file.text();
+      const res = await restoreAllWorkspacesBackup(text);
+      setBackupActionNotice(`Restored ${res.restored} client workspaces from JSON backup.`);
+      if (res.errors.length > 0) {
+        setBackupActionError(`Some records failed: ${res.errors.join("; ")}`);
+      }
+    } catch (err: any) {
+      setBackupActionError(`Failed to restore client workspaces: ${err.message || String(err)}`);
+    } finally {
+      setClientBackupLoading(false);
+      e.target.value = "";
+    }
+  };
+
   const verifyKey = useCallback(
     async (key: string) => {
       if (!key.trim()) return;
@@ -195,6 +342,7 @@ export default function AdminTelemetryPage() {
         await Promise.all([
           fetchTelemetryData(key.trim()),
           fetchAuditLogs(key.trim(), 0),
+          fetchBackupData(key.trim()),
         ]);
       } catch (err: any) {
         setIsAuthenticated(false);
@@ -215,7 +363,7 @@ export default function AdminTelemetryPage() {
         setAuthLoading(false);
       }
     },
-    [fetchTelemetryData, fetchAuditLogs]
+    [fetchTelemetryData, fetchAuditLogs, fetchBackupData]
   );
 
   // Check sessionStorage for cached admin key
@@ -413,7 +561,7 @@ export default function AdminTelemetryPage() {
   return (
     <div className="min-h-screen bg-background text-foreground pb-20">
       {/* Top Header */}
-      <div className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur-md">
+      <div className="border-b border-border bg-card/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
@@ -433,12 +581,12 @@ export default function AdminTelemetryPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             {/* View Switcher Tabs */}
-            <div className="flex items-center rounded-xl bg-muted/60 p-1 border border-border text-xs">
+            <div className="flex items-center rounded-xl bg-muted/60 p-1 border border-border text-xs shrink-0">
               <button
                 onClick={() => setActiveTab("telemetry")}
-                className={`px-3 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
                   activeTab === "telemetry"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
@@ -449,7 +597,7 @@ export default function AdminTelemetryPage() {
               </button>
               <button
                 onClick={() => setActiveTab("audit")}
-                className={`px-3 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
                   activeTab === "audit"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
@@ -458,70 +606,90 @@ export default function AdminTelemetryPage() {
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
                 <span>Audit Logs ({auditTotal})</span>
               </button>
+              <button
+                onClick={() => {
+                  setActiveTab("recovery");
+                  fetchBackupData();
+                }}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
+                  activeTab === "recovery"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <HardDrive className="w-3.5 h-3.5 text-emerald-500" />
+                <span className="hidden sm:inline">Disaster Recovery</span>
+                <span className="sm:hidden">Recovery</span>
+              </button>
             </div>
 
-            {/* Auto refresh dropdown (telemetry only) */}
-            {activeTab === "telemetry" && (
-              <div className="flex items-center gap-1.5 bg-muted/40 border border-border rounded-xl px-2.5 py-1 text-xs">
-                <Clock className="w-3.5 h-3.5 text-muted-foreground" />
-                <select
-                  value={autoRefreshInterval}
-                  onChange={(e) => setAutoRefreshInterval(Number(e.target.value))}
-                  className="bg-transparent text-xs font-mono focus:outline-none cursor-pointer"
+            {/* Action buttons group */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Auto refresh dropdown (telemetry only) */}
+              {activeTab === "telemetry" && (
+                <div className="flex items-center gap-1.5 bg-muted/40 border border-border rounded-xl px-2.5 py-1 text-xs">
+                  <Clock className="w-3.5 h-3.5 text-muted-foreground" />
+                  <select
+                    value={autoRefreshInterval}
+                    onChange={(e) => setAutoRefreshInterval(Number(e.target.value))}
+                    className="bg-transparent text-xs font-mono focus:outline-none cursor-pointer"
+                  >
+                    <option value={2000}>2s</option>
+                    <option value={5000}>5s</option>
+                    <option value={10000}>10s</option>
+                    <option value={30000}>30s</option>
+                    <option value={0}>Paused</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Manual refresh button */}
+              <button
+                onClick={() => {
+                  if (activeTab === "telemetry") fetchTelemetryData();
+                  else if (activeTab === "audit") fetchAuditLogs(adminKey, auditOffset);
+                  else fetchBackupData();
+                }}
+                disabled={refreshLoading || auditLoading || backupLoading}
+                className="p-2 rounded-xl border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground text-xs font-medium transition-all"
+                title="Refresh current view"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${refreshLoading || auditLoading || backupLoading ? "animate-spin" : ""}`}
+                />
+              </button>
+
+              {/* Clear / Reset button */}
+              {activeTab === "telemetry" && (
+                <button
+                  onClick={handleResetMetrics}
+                  className="scroll-mt-28 px-3 py-1.5 rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium text-muted-foreground transition-all flex items-center gap-1.5 shrink-0"
+                  title="Reset telemetry counters"
                 >
-                  <option value={2000}>2s</option>
-                  <option value={5000}>5s</option>
-                  <option value={10000}>10s</option>
-                  <option value={30000}>30s</option>
-                  <option value={0}>Paused</option>
-                </select>
-              </div>
-            )}
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+              {activeTab === "audit" && (
+                <button
+                  onClick={handleClearAudit}
+                  className="scroll-mt-28 px-3 py-1.5 rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium text-muted-foreground transition-all flex items-center gap-1.5 shrink-0"
+                  title="Prune audit log buffer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Prune</span>
+                </button>
+              )}
 
-            {/* Manual refresh button */}
-            <button
-              onClick={() => {
-                if (activeTab === "telemetry") fetchTelemetryData();
-                else fetchAuditLogs(adminKey, auditOffset);
-              }}
-              disabled={refreshLoading || auditLoading}
-              className="p-2 rounded-xl border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground text-xs font-medium transition-all"
-              title="Refresh current view"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${refreshLoading || auditLoading ? "animate-spin" : ""}`}
-              />
-            </button>
-
-            {/* Clear / Reset button */}
-            {activeTab === "telemetry" ? (
+              {/* Sign Out / Lock */}
               <button
-                onClick={handleResetMetrics}
-                className="px-3 py-1.5 rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium text-muted-foreground transition-all flex items-center gap-1.5"
-                title="Reset telemetry counters"
+                onClick={handleSignOut}
+                className="scroll-mt-28 px-3 py-1.5 rounded-xl bg-muted/50 hover:bg-muted text-foreground text-xs font-medium transition-all flex items-center gap-1.5 shrink-0"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Reset</span>
+                <Lock className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>Lock</span>
               </button>
-            ) : (
-              <button
-                onClick={handleClearAudit}
-                className="px-3 py-1.5 rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium text-muted-foreground transition-all flex items-center gap-1.5"
-                title="Prune audit log buffer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Prune</span>
-              </button>
-            )}
-
-            {/* Sign Out / Lock */}
-            <button
-              onClick={handleSignOut}
-              className="px-3 py-1.5 rounded-xl bg-muted/50 hover:bg-muted text-foreground text-xs font-medium transition-all flex items-center gap-1.5"
-            >
-              <Lock className="w-3.5 h-3.5 text-muted-foreground" />
-              <span>Lock</span>
-            </button>
+            </div>
           </div>
         </div>
       </div>
@@ -865,6 +1033,8 @@ export default function AdminTelemetryPage() {
                     <option value="admin_auth_failed">admin_auth_failed</option>
                     <option value="admin_metrics_reset">admin_metrics_reset</option>
                     <option value="admin_audit_clear">admin_audit_clear</option>
+                    <option value="admin_backup_create">admin_backup_create</option>
+                    <option value="admin_backup_restore">admin_backup_restore</option>
                   </select>
                 </div>
 
@@ -1023,6 +1193,291 @@ export default function AdminTelemetryPage() {
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 3: DISASTER RECOVERY & BACKUPS (PHASE 7.5)                   */}
+        {/* ================================================================= */}
+        {activeTab === "recovery" && (
+          <div className="space-y-6">
+            {/* Status & Error Alerts */}
+            {backupActionNotice && (
+              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{backupActionNotice}</span>
+              </div>
+            )}
+            {backupActionError && (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{backupActionError}</span>
+              </div>
+            )}
+
+            {/* 1. Storage Health & Filesystem Resilience Overview */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-muted-foreground text-xs">
+                  <span>Storage Mount Status</span>
+                  <HardDrive className="w-4 h-4 text-emerald-500" />
+                </div>
+                <div className="text-xl font-bold font-mono text-foreground capitalize flex items-center gap-2">
+                  <span>{storageHealth?.status || "Unknown"}</span>
+                  <span
+                    className={`inline-block size-2.5 rounded-full ${
+                      storageHealth?.status === "healthy"
+                        ? "bg-emerald-500"
+                        : storageHealth?.status === "degraded"
+                        ? "bg-amber-500"
+                        : "bg-rose-500"
+                    }`}
+                  />
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Writable: {storageHealth?.writable ? "Yes (rw)" : "No (ro)"} • {storageHealth?.mount_type || "ephemeral"}
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-muted-foreground text-xs">
+                  <span>Free Disk Space</span>
+                  <Database className="w-4 h-4 text-emerald-500" />
+                </div>
+                <div className="text-xl font-bold font-mono text-foreground">
+                  {storageHealth?.disk?.free_mb !== undefined ? `${storageHealth.disk.free_mb} MB` : "--"}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Used: {storageHealth?.disk?.used_mb || 0} MB ({storageHealth?.disk?.percent_used || 0}%)
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-muted-foreground text-xs">
+                  <span>Stored Projects & Shares</span>
+                  <Layers className="w-4 h-4 text-emerald-500" />
+                </div>
+                <div className="text-xl font-bold font-mono text-foreground">
+                  {storageHealth?.counts?.projects ?? 0} <span className="text-xs font-normal text-muted-foreground">proj</span> / {storageHealth?.counts?.shares ?? 0} <span className="text-xs font-normal text-muted-foreground">shares</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Zero cloud DB • Render container disk
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-muted-foreground text-xs">
+                  <span>Total DR Backups</span>
+                  <Archive className="w-4 h-4 text-emerald-500" />
+                </div>
+                <div className="text-xl font-bold font-mono text-foreground">
+                  {backupStatus?.total_backups ?? 0}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {backupStatus?.last_backup ? `Latest: ${backupStatus.last_backup.size_mb} MB` : "No backups created yet"}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Disaster Recovery Control Operations */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Card A: Server-Side DR Backups */}
+              <div className="p-6 rounded-2xl border border-border bg-card space-y-5 shadow-sm">
+                <div className="space-y-1">
+                  <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-emerald-500" />
+                    <span>Server Disaster Recovery Engine</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Creates a signed, HMAC-verified, compressed archive (.odlbkp.zip) containing all projects, shares, audit trails, and telemetry.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground">Backup Note / Reason (Optional)</label>
+                    <input
+                      type="text"
+                      value={backupNote}
+                      onChange={(e) => setBackupNote(e.target.value)}
+                      placeholder="e.g. Pre-deployment snapshot, monthly archive..."
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    <button
+                      onClick={handleCreateBackup}
+                      disabled={creatingBackup}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition-all flex items-center gap-2"
+                    >
+                      {creatingBackup ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Generating Archive...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Archive className="w-3.5 h-3.5" />
+                          <span>Create Backup Snapshot</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={() => handleDownloadBackup()}
+                      disabled={!backupStatus?.last_backup}
+                      className="px-4 py-2 rounded-xl border border-border bg-card hover:bg-muted disabled:opacity-50 text-foreground text-xs font-semibold transition-all flex items-center gap-2"
+                      title="Download latest backup"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Download Latest</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-border space-y-2">
+                  <label className="text-xs font-semibold text-foreground flex items-center gap-2">
+                    <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Restore Server from Backup Archive</span>
+                  </label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Upload a verified .odlbkp.zip archive. Performs atomic staging, Zip-Slip verification, and cryptographic signature check.
+                  </p>
+                  <div className="pt-1">
+                    <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-dashed border-emerald-500/40 hover:border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium cursor-pointer transition-all">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{restoringBackup ? "Restoring Archive..." : "Select Archive File (.odlbkp.zip)"}</span>
+                      <input
+                        type="file"
+                        accept=".zip,.odlbkp.zip"
+                        disabled={restoringBackup}
+                        onChange={handleRestoreBackup}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card B: Client-Side Multi-Workspace Persistence */}
+              <div className="p-6 rounded-2xl border border-border bg-card space-y-5 shadow-sm">
+                <div className="space-y-1">
+                  <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Database className="w-4 h-4 text-emerald-500" />
+                    <span>Client IndexedDB Workspaces (Browser Local)</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Export or restore complete browser-local offline workspaces from IndexedDB (OpenDataLensDB) without backend dependencies.
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-muted/20 border border-border space-y-2">
+                    <div className="text-xs font-semibold text-foreground">Export All Guest Workspaces</div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Downloads an offline JSON bundle containing all datasets, cleaning histories, model scores, and visualization configs.
+                    </p>
+                    <button
+                      onClick={handleExportClientWorkspaces}
+                      disabled={clientBackupLoading}
+                      className="px-4 py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all flex items-center gap-2 shadow-sm"
+                    >
+                      <FolderDown className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Export All Workspaces (.json)</span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-muted/20 border border-border space-y-2">
+                    <div className="text-xs font-semibold text-foreground">Restore Guest Workspaces</div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Import previously exported JSON workspaces into your current browser IndexedDB database.
+                    </p>
+                    <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-dashed border-border hover:border-emerald-500 bg-card hover:bg-muted text-xs font-medium cursor-pointer transition-all">
+                      <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Restore Workspaces JSON</span>
+                      <input
+                        type="file"
+                        accept=".json"
+                        disabled={clientBackupLoading}
+                        onChange={handleRestoreClientWorkspaces}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Available System Backups Inventory */}
+            <div className="p-6 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Archive className="w-4 h-4 text-emerald-500" />
+                    <span>Available Backups Inventory</span>
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Retained Disaster Recovery snapshots stored on backend volume. Maximum 5 recent archives kept.
+                  </p>
+                </div>
+                <button
+                  onClick={() => fetchBackupData()}
+                  disabled={backupLoading}
+                  className="px-3 py-1.5 rounded-xl border border-border hover:bg-muted text-xs font-medium text-muted-foreground flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${backupLoading ? "animate-spin" : ""}`} />
+                  <span>Refresh Inventory</span>
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-border text-muted-foreground text-[11px] font-mono">
+                      <th className="py-2.5 px-3">Archive Filename</th>
+                      <th className="py-2.5 px-3">Size</th>
+                      <th className="py-2.5 px-3">Created / Modified</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {!backupStatus?.available_backups || backupStatus.available_backups.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-muted-foreground">
+                          No backup archives created yet. Click &apos;Create Backup Snapshot&apos; to generate your first Disaster Recovery bundle.
+                        </td>
+                      </tr>
+                    ) : (
+                      backupStatus.available_backups.map((bk: any, idx: number) => (
+                        <tr key={idx} className="hover:bg-muted/20 transition-colors font-mono">
+                          <td className="py-2.5 px-3 text-foreground font-semibold flex items-center gap-2">
+                            <Archive className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            <span>{bk.filename}</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-muted-foreground">
+                            {bk.size_mb} MB ({bk.size_bytes.toLocaleString()} bytes)
+                          </td>
+                          <td className="py-2.5 px-3 text-muted-foreground">
+                            {formatTimestamp(bk.modified_at)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              onClick={() => handleDownloadBackup(bk.filename)}
+                              className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted text-foreground text-[11px] font-sans font-medium transition-all inline-flex items-center gap-1"
+                              title="Download archive"
+                            >
+                              <Download className="w-3 h-3 text-emerald-500" />
+                              <span>Download</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

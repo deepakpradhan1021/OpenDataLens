@@ -348,3 +348,44 @@ flowchart TD
 4. **Structured JSON Logging & CWE-117 Protection:** All container log lines are emitted as structured JSON with UTC timestamp, log level, request ID, duration, status, and masked session reference. CR/LF characters are stripped to prevent log injection.
 5. **Zero Secret & Zero Raw Dataset Leakage:** Passwords, API keys, admin secrets, and raw dataset contents are scrubbed by automated sanitizers before log or audit persistence. Session IDs are masked (`sess_9f8e...3210`).
 6. **Bounded In-Memory Footprint:** Latency ring buffer (500 items), request timestamp deque (2,000 items), and audit log buffer (300 items) consume $<2.5\text{ MB}$ total memory, ensuring absolute safety on Render's 512 MB RAM container.
+
+---
+
+## 12. Storage Resiliency & Disaster Recovery Architecture (Phase 7.5)
+
+Phase 7.5 introduces a comprehensive, production-grade Disaster Recovery (DR) and Storage Resilience engine designed for ephemeral containers (Render) and persistent volume mounts.
+
+```mermaid
+flowchart TD
+    subgraph StorageManagerCore["StorageManager (core/storage_manager.py)"]
+        DIR_RESOLVE["Configurable Base Dir (OPENDATALENS_STORAGE_DIR)"]
+        CANARY["Read / Write Canary Health Check"]
+        DISK_PROBE["Disk Usage Probe (shutil.disk_usage)"]
+        ATOMIC_WRITER["Atomic File Writer (NamedTemporaryFile + os.replace)"]
+        ERR_TRANSLATE["Filesystem Error Translation (ENOSPC -> 507, EROFS -> 503)"]
+    end
+
+    subgraph BackupManagerCore["Disaster Recovery Engine (core/backup_manager.py)"]
+        ZIP_ENGINE["ZIP Deflate Archive Producer (.odlbkp.zip)"]
+        MANIFEST_SIGN["HMAC-SHA256 Manifest Signer & Verifier"]
+        ZIP_SLIP["Zip-Slip Path Traversal Sanitizer"]
+        BOMB_GUARD["Decompression Bomb & Ratio Limiter (< 20.0x, < 250 MB)"]
+        ATOMIC_STAGE["Isolated Temporary Staging Extraction"]
+        PRUNER["Automatic Retention Pruner (Keep Latest 5)"]
+    end
+
+    subgraph SecurityMiddleware["Production Defense-in-Depth Middleware"]
+        SEC_HEADERS["SecurityHeadersMiddleware: nosniff, DENY, XSS, Referrer-Policy, Permissions-Policy"]
+    end
+
+    StorageManagerCore --> BackupManagerCore
+    SecurityMiddleware --> StorageManagerCore
+```
+
+### Key Architectural Invariants
+1. **Dynamic Storage Pathing:** Backends seamlessly target local directories (`/storage`) or external persistent mounts (`/data`) configured via `OPENDATALENS_STORAGE_DIR`.
+2. **Cryptographic Manifest Verification:** All `.odlbkp.zip` archives feature an embedded `manifest.json` cataloging relative paths, file sizes, and SHA-256 hashes, signed with a master HMAC-SHA256 secret.
+3. **Zip-Slip Defense:** Every archive entry is normalized and checked against `os.path.commonpath([dest_dir, target]) == dest_dir`. Traversal attacks (`../../etc/passwd`) fail closed immediately.
+4. **Decompression Bomb Protection:** Archives exceeding 50 MB compressed, 250 MB uncompressed, or a 20.0x compression ratio are rejected prior to unpacking.
+5. **Atomic Staging Restoration:** Restorations extract into a temporary directory first. If verification succeeds, files are atomically committed; if corrupted, temporary files are removed without touching live data.
+6. **Graceful Filesystem Exception Mapping:** Disk exhaustion (`errno.ENOSPC`) maps to HTTP 507 Insufficient Storage with `Retry-After: 60`. Read-only filesystems (`errno.EROFS`) map to HTTP 503 Service Unavailable with `Retry-After: 30`.

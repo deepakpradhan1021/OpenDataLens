@@ -7,9 +7,12 @@ import os
 import ipaddress
 import logging
 from typing import Dict, Any, Optional, List
-from fastapi import APIRouter, Request, HTTPException, status, Header, Query
+from fastapi import APIRouter, Request, HTTPException, status, Header, Query, UploadFile, File
+from fastapi.responses import FileResponse
 from core.telemetry import telemetry_collector
 from core.audit_logger import audit_logger, AuditEventType
+from core.storage_manager import storage_manager
+from core.backup_manager import backup_manager
 
 logger = logging.getLogger("OpenDataLens.Admin")
 
@@ -325,3 +328,146 @@ def clear_admin_audit_logs(
 
     audit_logger.clear_events()
     return {"status": "cleared", "message": "Audit event buffer successfully pruned."}
+
+
+# -------------------------------------------------------------------------
+# Storage & Disaster Recovery Endpoints (Phase 7.5)
+# -------------------------------------------------------------------------
+
+@router.get("/storage/health")
+def get_admin_storage_health(
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Returns filesystem storage health report, mount status, and capacity metrics.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+    return storage_manager.check_storage_health()
+
+
+@router.get("/backup/status")
+def get_admin_backup_status(
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Returns disaster recovery inventory, backup status, and storage metrics.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    status_data = backup_manager.get_backup_status()
+    status_data["storage_health"] = storage_manager.check_storage_health()
+    return status_data
+
+
+@router.post("/backup/create")
+def create_admin_backup(
+    request: Request,
+    note: str = Query("", description="Optional administrative note or reason for backup"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Generates a full system Disaster Recovery archive (.odlbkp.zip) containing projects, shares, audit trail, and telemetry.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    client_ip = get_client_ip(request)
+    result = backup_manager.create_system_backup(actor=f"admin_{client_ip}", note=note)
+    return result
+
+
+@router.get("/backup/download")
+def download_admin_backup(
+    request: Request,
+    filename: Optional[str] = Query(None, description="Specific backup filename, or latest if omitted"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+):
+    """
+    Downloads Disaster Recovery archive (.odlbkp.zip).
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    backups_dir = storage_manager.get_backups_dir()
+    if filename:
+        # Zip-Slip defense on requested filename
+        safe_path = backup_manager.validate_safe_zip_entry(backups_dir, filename)
+        if not os.path.exists(safe_path) or not safe_path.endswith(".zip"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Backup file '{filename}' not found."
+            )
+        download_path = safe_path
+        out_filename = filename
+    else:
+        latest = backup_manager.get_latest_backup_path()
+        if not latest or not os.path.exists(latest):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No disaster recovery backups are currently available to download. Create a backup first."
+            )
+        download_path = latest
+        out_filename = os.path.basename(latest)
+
+    return FileResponse(
+        path=download_path,
+        media_type="application/zip",
+        filename=out_filename,
+    )
+
+
+@router.post("/backup/restore")
+async def restore_admin_backup(
+    request: Request,
+    file: UploadFile = File(...),
+    preserve_existing: bool = Query(True, description="Whether to merge or replace existing projects"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Restores system projects and shares from uploaded Disaster Recovery archive.
+    Performs atomic staging extraction, Zip-Slip validation, and SHA-256 integrity verification.
+    Requires valid admin credentials.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    try:
+        content = await file.read()
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded backup file is empty."
+            )
+
+        client_ip = get_client_ip(request)
+        result = backup_manager.restore_system_backup(
+            archive_bytes=content,
+            actor=f"admin_{client_ip}",
+            preserve_existing=preserve_existing,
+        )
+        return result
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
+    except Exception as e:
+        logger.error(f"Backup restoration failed unexpectedly: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Restoration failed: {str(e)}",
+        )
+

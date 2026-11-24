@@ -20,6 +20,8 @@ def get_health():
     active_count = store.get_active_session_count()
     mem_status, mem_rss = telemetry_collector.get_memory_status()
     snapshot = telemetry_collector.get_telemetry_snapshot()
+    storage_health = snapshot.get("storage") or {}
+    backup_info = snapshot.get("backup") or {}
 
     return HealthResponse(
         status="ok",
@@ -32,4 +34,7 @@ def get_health():
         memory_status=mem_status,
         requests_total=snapshot.get("requests", {}).get("total", 0),
         active_jobs=snapshot.get("system", {}).get("active_jobs", 0),
+        storage_status=storage_health.get("status", "healthy"),
+        storage_free_mb=storage_health.get("disk", {}).get("free_mb"),
+        total_backups=backup_info.get("total_backups", 0),
     )

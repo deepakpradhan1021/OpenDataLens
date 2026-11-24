@@ -41,21 +41,25 @@ X-Share-Password: <Optional Plaintext Password>
 ## 2. Health Router (`/api/health`)
 
 ### `GET /api/health`
-Returns live operational health, container memory usage, uptime, and request throughput.
+Returns live operational health, container memory usage, uptime, request throughput, storage volume health, and backup status.
 - **Access:** Public (Unauthenticated)
+- **Response Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-XSS-Protection: 1; mode=block`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`
 - **Response `200 OK`:**
 ```json
 {
   "status": "ok",
   "version": "1.0.0",
   "platform": "OpenDataLens SaaS",
-  "timestamp": "2026-11-22T19:00:00Z",
+  "timestamp": "2026-11-24T10:00:00Z",
   "uptime_seconds": 3600.5,
   "active_sessions": 4,
   "memory_rss_mb": 142.3,
   "memory_status": "healthy",
   "requests_total": 850,
-  "active_jobs": 0
+  "active_jobs": 0,
+  "storage_status": "healthy",
+  "storage_free_mb": 8192.0,
+  "total_backups": 2
 }
 ```
 
@@ -203,6 +207,95 @@ Returns filterable, paginated audit records from the bounded in-memory audit sto
 Prunes the in-memory audit log buffer and logs an `admin_audit_clear` event as the initial post-clear entry.
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:** `{"status": "cleared", "message": "Audit event buffer successfully pruned."}`
+
+### `GET /api/admin/storage/health`
+Returns storage directory health, write canary test results, capacity metrics, and stored file counts.
+- **Headers:** `X-Admin-Key: <key>`
+- **Response `200 OK`:**
+```json
+{
+  "status": "healthy",
+  "base_dir": "/app/storage",
+  "writable": true,
+  "write_error": null,
+  "disk": {
+    "total_mb": 10240.0,
+    "used_mb": 2048.0,
+    "free_mb": 8192.0,
+    "percent_used": 20.0
+  },
+  "counts": {
+    "projects": 4,
+    "shares": 2,
+    "backups": 1
+  },
+  "mount_type": "persistent_volume"
+}
+```
+
+### `GET /api/admin/backup/status`
+Returns disaster recovery archive inventory, last backup details, and storage health.
+- **Headers:** `X-Admin-Key: <key>`
+- **Response `200 OK`:**
+```json
+{
+  "total_backups": 1,
+  "last_backup": {
+    "filename": "opendatalens_backup_20261124_093000_a1b2c3d4.odlbkp.zip",
+    "size_bytes": 524288,
+    "size_mb": 0.5,
+    "modified_at": "2026-11-24T09:30:00Z"
+  },
+  "backups_dir": "/app/storage/backups",
+  "available_backups": [ ... ],
+  "storage_health": { ... }
+}
+```
+
+### `POST /api/admin/backup/create`
+Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing projects, shares, audit trails, telemetry, and signed `manifest.json`.
+- **Headers:** `X-Admin-Key: <key>`
+- **Query Parameters:** `note` *(optional)*: Administrative reason or label.
+- **Response `200 OK`:**
+```json
+{
+  "status": "success",
+  "backup_id": "e4f5g6h7-1111-2222-3333-444455556666",
+  "filename": "opendatalens_backup_20261124_093500_e4f5g6h7.odlbkp.zip",
+  "size_bytes": 614400,
+  "size_mb": 0.59,
+  "created_at": "2026-11-24T09:35:00Z",
+  "counts": {
+    "projects": 4,
+    "shares": 2,
+    "audit_events": 10,
+    "total_files": 8
+  }
+}
+```
+
+### `GET /api/admin/backup/download`
+Downloads the latest Disaster Recovery bundle as a `.zip` archive, or a specific archive if `filename` is provided.
+- **Headers:** `X-Admin-Key: <key>`
+- **Query Parameters:** `filename` *(optional)*: Specific backup filename to download.
+- **Response `200 OK`:** Binary stream (`Content-Type: application/zip`, `Content-Disposition: attachment; filename=...`).
+
+### `POST /api/admin/backup/restore`
+Restores system projects and shares from uploaded Disaster Recovery archive. Enforces Zip-Slip validation, decompression ratio checks, and HMAC signature verification.
+- **Headers:** `X-Admin-Key: <key>`
+- **Form Data:** `file`: `.odlbkp.zip` / `.zip` archive.
+- **Query Parameters:** `preserve_existing`: Boolean (default `true`) whether to merge or clean before restore.
+- **Response `200 OK`:**
+```json
+{
+  "status": "restored",
+  "backup_id": "e4f5g6h7-1111-2222-3333-444455556666",
+  "created_at": "2026-11-24T09:35:00Z",
+  "projects_restored": 4,
+  "shares_restored": 2,
+  "signature_valid": true
+}
+```
 
 ---
 

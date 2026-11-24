@@ -38,6 +38,8 @@ Operational monitoring is governed by the singleton `TelemetryCollector` in [`co
 | **Route-Level Telemetry** | Normalized path templates (`/{id}`) | Count, Avg ms, Max ms, Errors | Identifies slow or failing endpoints without cardinality explosion. |
 | **Service Uptime** | `time.time() - start_time` | Seconds | Tracks container longevity and restart frequency. |
 | **Last Health Check** | Recorded in `/api/health` | ISO 8601 UTC timestamp | Confirms liveness check status from external monitors. |
+| **Storage Health** | `StorageManager.check_storage_health()` | Status, Free MB, Total MB | Probes write canary, free disk space, and mount durability. |
+| **Backup Inventory** | `BackupManager.get_backup_status()` | Total Backups, Last Modified | Tracks system DR archive availability and freshness. |
 
 ---
 
@@ -93,6 +95,8 @@ Structured audit logging is managed by `AuditLogger` in [`core/audit_logger.py`]
 | `admin_auth_failed` | `admin` | Failed admin login attempt | Client IP, rejection reason |
 | `admin_metrics_reset`| `admin` | Admin resets telemetry counters | Action details |
 | `admin_audit_clear` | `admin` | Admin prunes audit log buffer | Action details |
+| `admin_backup_create`| `admin` | Admin triggers system Disaster Recovery backup | Backup ID, filename, size, counts |
+| `admin_backup_restore`| `admin` | Admin restores projects and shares from backup | Backup ID, restored counts, signature validity |
 
 ### 4.2 Audit Event Schema
 Each audit record contains strictly:
@@ -125,3 +129,4 @@ All administrative telemetry and audit endpoints are protected under the `/api/a
 The frontend Admin Center ([`frontend/src/app/admin/page.tsx`](file:///C:/Users/deepa/.gemini/antigravity/scratch/OpenDataLens/frontend/src/app/admin/page.tsx)) provides:
 - **Telemetry Tab:** Real-time RSS memory gauge with healthy/warning/critical thresholds, CPU load, active ML workloads, active guest sessions, rolling throughput per minute, 4xx/5xx/total error rates, API latency percentiles, and slow route table.
 - **Audit Logs Tab:** Filterable audit event viewer with live count summary (Total, Successes, Failures), filters for Event Type, Outcome, and Actor Category, pagination controls, and buffer pruning.
+- **Disaster Recovery Tab:** Filesystem mount health overview (Status, Free/Total MB, Project/Share counts), full system backup creation with optional administrative notes, one-click archive downloading, atomic backup restore dialog with confirmation guards, and client-side multi-workspace JSON export/restore.

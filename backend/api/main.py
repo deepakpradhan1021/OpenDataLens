@@ -151,11 +151,47 @@ async def guest_session_signature_middleware(request: Request, call_next):
             response.headers["X-Session-ID"] = sign_session_id(raw_header)
     return response
 
-# Global Exception Handler with Sanitized Production Responses
+# Security Headers & Defense-in-Depth Middleware (Phase 7.5 Production Hardening)
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    return response
+
+# Global Exception Handler with Sanitized Production Responses & Storage Error Resilience
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
+    import errno
     logger.exception(f"Unhandled server error on {request.method} {request.url.path}: {exc}")
     is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+
+    # Filesystem Resiliency: map ENOSPC (disk full) and EROFS (read-only filesystem) gracefully
+    if isinstance(exc, OSError):
+        if exc.errno == errno.ENOSPC:
+            return JSONResponse(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                content={
+                    "error": "InsufficientStorage",
+                    "message": "Server storage is temporarily full. Please retry shortly or contact administrator.",
+                    "path": request.url.path
+                },
+                headers={"Retry-After": "60"}
+            )
+        elif exc.errno == errno.EROFS:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "error": "StorageReadOnly",
+                    "message": "Storage volume is temporarily read-only during system maintenance.",
+                    "path": request.url.path
+                },
+                headers={"Retry-After": "30"}
+            )
+
     error_msg = "An unexpected internal server error occurred. Please try again or check server logs." if is_prod else str(exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

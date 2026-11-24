@@ -18,6 +18,9 @@ class HealthResponse(BaseModel):
     memory_status: Optional[str] = None
     requests_total: Optional[int] = None
     active_jobs: Optional[int] = None
+    storage_status: Optional[str] = "healthy"
+    storage_free_mb: Optional[float] = None
+    total_backups: Optional[int] = None
 
 
 # Dataset Schemas

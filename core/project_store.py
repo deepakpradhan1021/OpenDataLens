@@ -18,11 +18,12 @@ import pandas as pd
 
 from backend.api.session_store import store
 from core.evaluator import build_comparison_table
+from core.storage_manager import storage_manager
 
-PROJECTS_DIR = os.environ.get(
-    "OPENDATALENS_PROJECTS_DIR",
-    os.path.join(os.path.dirname(os.path.dirname(__file__)), "storage", "projects")
-)
+def _get_projects_dir() -> str:
+    return storage_manager.get_projects_dir()
+
+PROJECTS_DIR = storage_manager.get_projects_dir()
 
 _lock = threading.RLock()
 UUID_REGEX = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
@@ -33,7 +34,7 @@ MAX_COMPRESSION_RATIO = 20.0
 
 
 def _ensure_dir():
-    os.makedirs(PROJECTS_DIR, exist_ok=True)
+    os.makedirs(_get_projects_dir(), exist_ok=True)
 
 
 def _resolve_session_ownership_id(session_id: Optional[str]) -> Tuple[Optional[str], bool]:
@@ -91,14 +92,15 @@ def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
         return []
 
     projects = []
+    projects_dir = _get_projects_dir()
     with _lock:
-        for f in os.listdir(PROJECTS_DIR):
+        for f in os.listdir(projects_dir):
             if f.endswith(".json"):
                 proj_id = f[:-5]
                 if not UUID_REGEX.match(proj_id):
                     continue
 
-                meta_path = os.path.join(PROJECTS_DIR, f)
+                meta_path = os.path.join(projects_dir, f)
                 try:
                     with open(meta_path, "r", encoding="utf-8") as fp:
                         data = json.load(fp)
@@ -123,7 +125,7 @@ def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
                         "total_columns": data.get("dataset_meta", {}).get("total_columns", 0),
                         "clean_steps_count": len(data.get("clean_history", [])),
                         "models_trained_count": len(data.get("model_evaluations", {})),
-                        "has_dataset": os.path.exists(os.path.join(PROJECTS_DIR, f"{proj_id}.parquet")) or os.path.exists(os.path.join(PROJECTS_DIR, f"{proj_id}.csv")),
+                        "has_dataset": os.path.exists(os.path.join(projects_dir, f"{proj_id}.parquet")) or os.path.exists(os.path.join(projects_dir, f"{proj_id}.csv")),
                         "owner_session_id": owner,
                         "is_verified_session": data.get("is_verified_session", False)
                     })
@@ -139,7 +141,7 @@ def get_project(project_id: str, session_id: Optional[str] = None) -> Optional[D
     _ensure_dir()
     _validate_project_id(project_id)
 
-    meta_path = os.path.join(PROJECTS_DIR, f"{project_id}.json")
+    meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
     if not os.path.exists(meta_path):
         return None
 
@@ -220,19 +222,19 @@ def save_project(
 
     # Atomic write JSON
     json_bytes = json.dumps(project_payload, indent=2, default=str).encode("utf-8")
-    meta_path = os.path.join(PROJECTS_DIR, f"{pid}.json")
+    meta_path = os.path.join(_get_projects_dir(), f"{pid}.json")
     with _lock:
         _atomic_write_file(meta_path, json_bytes)
 
         # Atomic write DataFrame if present
         if df is not None:
-            parquet_path = os.path.join(PROJECTS_DIR, f"{pid}.parquet")
+            parquet_path = os.path.join(_get_projects_dir(), f"{pid}.parquet")
             try:
                 buf = io.BytesIO()
                 df.to_parquet(buf, index=False)
                 _atomic_write_file(parquet_path, buf.getvalue())
             except Exception:
-                csv_path = os.path.join(PROJECTS_DIR, f"{pid}.csv")
+                csv_path = os.path.join(_get_projects_dir(), f"{pid}.csv")
                 csv_bytes = df.to_csv(index=False).encode("utf-8")
                 _atomic_write_file(csv_path, csv_bytes)
 
@@ -267,8 +269,8 @@ def load_project(project_id: str, session_id: str) -> Dict[str, Any]:
     session = store.get_or_create_session(session_id)
 
     # Load dataset if available
-    parquet_path = os.path.join(PROJECTS_DIR, f"{project_id}.parquet")
-    csv_path = os.path.join(PROJECTS_DIR, f"{project_id}.csv")
+    parquet_path = os.path.join(_get_projects_dir(), f"{project_id}.parquet")
+    csv_path = os.path.join(_get_projects_dir(), f"{project_id}.csv")
     loaded_df = None
 
     with _lock:
@@ -325,9 +327,9 @@ def delete_project(project_id: str, session_id: Optional[str] = None) -> bool:
     if not proj:
         return False
 
-    meta_path = os.path.join(PROJECTS_DIR, f"{project_id}.json")
-    parquet_path = os.path.join(PROJECTS_DIR, f"{project_id}.parquet")
-    csv_path = os.path.join(PROJECTS_DIR, f"{project_id}.csv")
+    meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
+    parquet_path = os.path.join(_get_projects_dir(), f"{project_id}.parquet")
+    csv_path = os.path.join(_get_projects_dir(), f"{project_id}.csv")
 
     deleted = False
     with _lock:
@@ -350,13 +352,13 @@ def export_project_bundle(project_id: str, session_id: Optional[str] = None) -> 
     if not proj:
         raise ValueError(f"Project '{project_id}' not found or access denied.")
 
-    meta_path = os.path.join(PROJECTS_DIR, f"{project_id}.json")
+    meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
     buffer = io.BytesIO()
     with _lock:
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(meta_path, arcname=f"{project_id}.json")
-            parquet_path = os.path.join(PROJECTS_DIR, f"{project_id}.parquet")
-            csv_path = os.path.join(PROJECTS_DIR, f"{project_id}.csv")
+            parquet_path = os.path.join(_get_projects_dir(), f"{project_id}.parquet")
+            csv_path = os.path.join(_get_projects_dir(), f"{project_id}.csv")
             if os.path.exists(parquet_path):
                 zf.write(parquet_path, arcname=f"{project_id}.parquet")
             elif os.path.exists(csv_path):
@@ -487,7 +489,7 @@ def import_project_bundle(bundle_bytes: bytes, session_id: str) -> Dict[str, Any
 
     with _lock:
         meta_bytes = json.dumps(meta_content, indent=2, default=str).encode("utf-8")
-        out_json = os.path.join(PROJECTS_DIR, f"{new_pid}.json")
+        out_json = os.path.join(_get_projects_dir(), f"{new_pid}.json")
         _atomic_write_file(out_json, meta_bytes)
 
         # Validate and write dataset safely
@@ -514,7 +516,7 @@ def import_project_bundle(bundle_bytes: bytes, session_id: str) -> Dict[str, Any
                     os.remove(out_json)
                 raise ValueError(f"Corrupted dataset snapshot in bundle: {str(e)}")
 
-            out_data = os.path.join(PROJECTS_DIR, f"{new_pid}{ext}")
+            out_data = os.path.join(_get_projects_dir(), f"{new_pid}{ext}")
             _atomic_write_file(out_data, data_bytes)
 
     return {

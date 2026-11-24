@@ -4,14 +4,14 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-220%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-51%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-231%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-57%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
 *Discover, profile, transform, visualize, evaluate, explain, and benchmark machine learning models with zero data leakage.*
 
-[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**REST API Reference**](docs/API.md) • [**Monitoring Guide**](docs/MONITORING.md) • [**Developer Guide**](docs/DEVELOPMENT.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md) • [**Swagger UI**](https://opendatalens.onrender.com/docs)
+[**Live Web Application**](https://opendatalens-app.vercel.app) • [**Architecture Specs**](docs/ARCHITECTURE.md) • [**REST API Reference**](docs/API.md) • [**Disaster Recovery**](docs/DISASTER_RECOVERY.md) • [**Monitoring Guide**](docs/MONITORING.md) • [**Developer Guide**](docs/DEVELOPMENT.md) • [**Troubleshooting**](docs/TROUBLESHOOTING.md) • [**Swagger UI**](https://opendatalens.onrender.com/docs)
 
 </div>
 
@@ -28,6 +28,7 @@
 | :--- | :--- | :--- |
 | **Native Browser Persistence** | Native `IndexedDB` (`OpenDataLensDB` v1) with 6 object stores | Automatic debounced background autosave (1,000ms), offline recovery, storage quota tracking, workspace switching, and JSON backup import/export. |
 | **Production Telemetry & Monitoring** | Zero-dependency in-memory circular ring buffer (`core/telemetry.py`) | Linux `/proc/self/status` RSS memory tracking, CPU %, latency percentiles (min, avg, p50, p90, p95, p99, max), and constant-time HMAC admin portal (`/admin`). |
+| **Disaster Recovery & Storage Resilience** | `StorageManager` & `BackupManager` (`core/storage_manager.py`) | HMAC-SHA256 signed `.odlbkp.zip` archives, Zip-Slip exploit defense, decompression bomb limiter, atomic staging restoration, and client-side multi-workspace JSON recovery. |
 | **Responsive Modern Navigation** | Streamlined 5-tab primary nav with "More" dropdown & drawer | 5 core destinations (`Dashboard`, `Explorer`, `Visualize`, `Quality`, `Reports`), child-route highlighting, unified options menu, and mobile drawer. |
 | **Multi-Format Ingestion** | `pandas`, `openpyxl`, `pypdf`, and offline AST SQL parser | Delimited text (.csv, .tsv, .txt), Excel (.xlsx, .xls), JSON (.json, .jsonl), PDF tabular lines (.pdf), and static SQL statements (.sql) up to 25 MB. |
 | **Data Quality & Cleaning Studio** | `core/cleaner.py` with 8-checkpoint memory bound | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic sorting, feature normalization, non-destructive preview, and named checkpoints. |

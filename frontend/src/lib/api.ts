@@ -917,4 +917,58 @@ export const api = {
     );
     return data;
   },
+
+  // Disaster Recovery & Storage Resilience (Phase 7.5)
+  getAdminStorageHealth: async (adminKey: string): Promise<any> => {
+    const { data } = await apiClient.get("/admin/storage/health", {
+      headers: { "X-Admin-Key": adminKey },
+    });
+    return data;
+  },
+
+  getAdminBackupStatus: async (adminKey: string): Promise<any> => {
+    const { data } = await apiClient.get("/admin/backup/status", {
+      headers: { "X-Admin-Key": adminKey },
+    });
+    return data;
+  },
+
+  createAdminBackup: async (adminKey: string, note: string = ""): Promise<any> => {
+    const { data } = await apiClient.post(
+      "/admin/backup/create",
+      {},
+      {
+        headers: { "X-Admin-Key": adminKey },
+        params: { note },
+      }
+    );
+    return data;
+  },
+
+  downloadAdminBackup: async (adminKey: string, filename?: string): Promise<Blob> => {
+    const response = await apiClient.get("/admin/backup/download", {
+      headers: { "X-Admin-Key": adminKey },
+      params: filename ? { filename } : {},
+      responseType: "blob",
+    });
+    return response.data;
+  },
+
+  restoreAdminBackup: async (
+    adminKey: string,
+    file: File | Blob,
+    preserveExisting: boolean = true
+  ): Promise<any> => {
+    const formData = new FormData();
+    formData.append("file", file, "backup.zip");
+
+    const { data } = await apiClient.post("/admin/backup/restore", formData, {
+      headers: {
+        "X-Admin-Key": adminKey,
+        "Content-Type": "multipart/form-data",
+      },
+      params: { preserve_existing: preserveExisting },
+    });
+    return data;
+  },
 };

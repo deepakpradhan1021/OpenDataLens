@@ -421,6 +421,21 @@ class TelemetryCollector:
         except Exception:
             pass
 
+        # Storage & Backup Telemetry (Phase 7.5)
+        storage_health = None
+        backup_info = None
+        try:
+            from core.storage_manager import storage_manager
+            storage_health = storage_manager.check_storage_health()
+        except Exception:
+            pass
+
+        try:
+            from core.backup_manager import backup_manager
+            backup_info = backup_manager.get_backup_status()
+        except Exception:
+            pass
+
         with self._lock:
             rolling_rpm = sum(1 for ts in self._recent_requests if ts >= one_min_ago)
             last_health_check = self._last_health_check_iso
@@ -494,6 +509,8 @@ class TelemetryCollector:
                 "session_ttl_hours": 24,
                 "render_ram_limit_mb": 512,
             },
+            "storage": storage_health,
+            "backup": backup_info,
         }
 
 
