@@ -4,8 +4,8 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-231%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-57%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-241%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-61%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
@@ -28,7 +28,7 @@
 | :--- | :--- | :--- |
 | **Native Browser Persistence** | Native `IndexedDB` (`OpenDataLensDB` v1) with 6 object stores | Automatic debounced background autosave (1,000ms), offline recovery, storage quota tracking, workspace switching, and JSON backup import/export. |
 | **Production Telemetry & Monitoring** | Zero-dependency in-memory circular ring buffer (`core/telemetry.py`) | Linux `/proc/self/status` RSS memory tracking, CPU %, latency percentiles (min, avg, p50, p90, p95, p99, max), and constant-time HMAC admin portal (`/admin`). |
-| **Disaster Recovery & Storage Resilience** | `StorageManager` & `BackupManager` (`core/storage_manager.py`) | HMAC-SHA256 signed `.odlbkp.zip` archives, Zip-Slip exploit defense, decompression bomb limiter, atomic staging restoration, and client-side multi-workspace JSON recovery. |
+| **Disaster Recovery & Storage Resilience** | `StorageManager` & `BackupManager` (`core/storage_manager.py`) | Fail-closed HMAC-SHA256 `.odlbkp.zip` signing (`OPENDATALENS_SECRET_KEY`), Zip-Slip/bomb defenses, transactional two-phase rollback restoration (projects, shares, audit logs, telemetry), truthful storage mount classification, and client multi-workspace JSON recovery. |
 | **Responsive Modern Navigation** | Streamlined 5-tab primary nav with "More" dropdown & drawer | 5 core destinations (`Dashboard`, `Explorer`, `Visualize`, `Quality`, `Reports`), child-route highlighting, unified options menu, and mobile drawer. |
 | **Multi-Format Ingestion** | `pandas`, `openpyxl`, `pypdf`, and offline AST SQL parser | Delimited text (.csv, .tsv, .txt), Excel (.xlsx, .xls), JSON (.json, .jsonl), PDF tabular lines (.pdf), and static SQL statements (.sql) up to 25 MB. |
 | **Data Quality & Cleaning Studio** | `core/cleaner.py` with 8-checkpoint memory bound | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic sorting, feature normalization, non-destructive preview, and named checkpoints. |
@@ -165,32 +165,38 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (220 Tests)
+### Backend Pytest Suite (241 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-============================= 220 passed in 96.94s =============================
+====================== 241 passed, 4 warnings in 58.84s =======================
 ```
 
-### Frontend Playwright Suites (51 Core Tests across 5 Suites)
+### Frontend Playwright Suites (61 Core Tests across 7 Suites)
 ```bash
 cd frontend
 
 # Onboarding tour, help center & focus accessibility (16 tests)
-npx playwright test tests/onboarding-and-help.spec.ts
+npx playwright test tests/onboarding-and-help.spec.ts --project=chromium
 
 # Header navigation & responsive viewports across 6 breakpoints (11 tests)
-npx playwright test tests/header-navigation.spec.ts
+npx playwright test tests/header-navigation.spec.ts --project=chromium
 
 # IndexedDB persistence & offline consistency (10 tests)
-npx playwright test tests/offline-consistency.spec.ts
+npx playwright test tests/offline-consistency.spec.ts --project=chromium
 
 # End-to-end integration flows (11 tests)
-npx playwright test tests/e2e.spec.ts
+npx playwright test tests/e2e.spec.ts --project=chromium
+
+# Live production user journey verification (3 tests)
+npx playwright test tests/live-audit.spec.ts --project=chromium
 
 # Administrative monitoring & audit log portal (3 tests)
-npx playwright test tests/admin-monitoring.spec.ts
+npx playwright test tests/admin-monitoring.spec.ts --project=chromium
+
+# Storage durability & disaster recovery controls (7 tests; also verified on mobile-chrome)
+npx playwright test tests/disaster-recovery.spec.ts --project=chromium
 ```
 
 ### Static Analysis & Build Verification

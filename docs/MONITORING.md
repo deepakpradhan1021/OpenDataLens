@@ -38,8 +38,8 @@ Operational monitoring is governed by the singleton `TelemetryCollector` in [`co
 | **Route-Level Telemetry** | Normalized path templates (`/{id}`) | Count, Avg ms, Max ms, Errors | Identifies slow or failing endpoints without cardinality explosion. |
 | **Service Uptime** | `time.time() - start_time` | Seconds | Tracks container longevity and restart frequency. |
 | **Last Health Check** | Recorded in `/api/health` | ISO 8601 UTC timestamp | Confirms liveness check status from external monitors. |
-| **Storage Health** | `StorageManager.check_storage_health()` | Status, Free MB, Total MB | Probes write canary, free disk space, and mount durability. |
-| **Backup Inventory** | `BackupManager.get_backup_status()` | Total Backups, Last Modified | Tracks system DR archive availability and freshness. |
+| **Storage Health** | `StorageManager.check_storage_health()` | Status, Free MB, Total MB, Mount Classification | Probes write canary, free disk space, and truthful mount durability (`ephemeral_container`, `configured_unverified`, or `verified_persistent`). |
+| **Backup Inventory** | `BackupManager.get_backup_status()` | Total Backups, Signing Status, Last Modified | Tracks system DR archive availability and fail-closed `OPENDATALENS_SECRET_KEY` signing readiness. |
 
 ---
 

@@ -63,15 +63,128 @@ class StorageManager:
 
     @staticmethod
     def get_projects_dir() -> str:
-        return os.environ.get("OPENDATALENS_PROJECTS_DIR", PROJECTS_DIR)
+        explicit = os.environ.get("OPENDATALENS_PROJECTS_DIR")
+        if explicit:
+            return explicit
+        base_env = os.environ.get("OPENDATALENS_STORAGE_DIR")
+        if base_env:
+            return os.path.join(base_env, "projects")
+        return PROJECTS_DIR
 
     @staticmethod
     def get_shares_dir() -> str:
-        return os.environ.get("OPENDATALENS_SHARES_DIR", SHARES_DIR)
+        explicit = os.environ.get("OPENDATALENS_SHARES_DIR")
+        if explicit:
+            return explicit
+        base_env = os.environ.get("OPENDATALENS_STORAGE_DIR")
+        if base_env:
+            return os.path.join(base_env, "shares")
+        return SHARES_DIR
 
     @staticmethod
     def get_backups_dir() -> str:
-        return os.environ.get("OPENDATALENS_BACKUPS_DIR", BACKUPS_DIR)
+        explicit = os.environ.get("OPENDATALENS_BACKUPS_DIR")
+        if explicit:
+            return explicit
+        base_env = os.environ.get("OPENDATALENS_STORAGE_DIR")
+        if base_env:
+            return os.path.join(base_env, "backups")
+        return BACKUPS_DIR
+
+    @staticmethod
+    def is_render_environment() -> bool:
+        """Detects whether the service is executing inside a Render container runtime."""
+        return bool(
+            os.environ.get("RENDER", "").strip().lower() in ("true", "1", "yes")
+            or os.environ.get("RENDER_SERVICE_ID", "").strip()
+            or os.environ.get("RENDER_INSTANCE_ID", "").strip()
+        )
+
+    def has_separate_dir_overrides(self) -> bool:
+        """
+        Checks whether projects or shares directories reside outside the base storage root
+        or on a different filesystem device (which precludes single-mount atomic swaps).
+        """
+        base_abs = os.path.abspath(self.get_base_storage_dir())
+        dirs_to_check = [
+            os.path.abspath(self.get_projects_dir()),
+            os.path.abspath(self.get_shares_dir()),
+        ]
+        try:
+            base_dev = os.stat(base_abs).st_dev if os.path.exists(base_abs) else None
+        except Exception:
+            base_dev = None
+
+        for target in dirs_to_check:
+            try:
+                if os.path.commonpath([base_abs, target]) != base_abs:
+                    return True
+                if base_dev is not None and os.path.exists(target) and os.stat(target).st_dev != base_dev:
+                    return True
+            except ValueError:
+                # Different Windows drive letters
+                return True
+            except Exception:
+                return True
+        return False
+
+    def classify_storage_mount(self, base_dir: str, writable: bool) -> Dict[str, Any]:
+        """
+        Truthfully classifies storage durability.
+        Never marks an unverified writable directory as a verified persistent volume
+        merely because OPENDATALENS_STORAGE_DIR is set.
+        """
+        base_abs = os.path.abspath(base_dir)
+        default_abs = os.path.abspath(DEFAULT_STORAGE_DIR)
+        has_custom_path = (
+            bool(os.environ.get("OPENDATALENS_STORAGE_DIR", "").strip())
+            or base_abs != default_abs
+        )
+        is_render = self.is_render_environment()
+        verified_flag = os.environ.get("OPENDATALENS_VERIFIED_PERSISTENT_STORAGE", "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
+
+        # Optional operator-placed persistence marker created during restart verification
+        marker_path = os.path.join(base_abs, ".persistent_volume_verified")
+        has_marker = os.path.exists(marker_path)
+
+        if not has_custom_path:
+            mount_type = "ephemeral_container"
+            durability_verified = False
+            if is_render:
+                durability_note = (
+                    "Running on Render ephemeral container disk (OPENDATALENS_STORAGE_DIR not configured). "
+                    "Data will be lost on container restart or redeployment."
+                )
+            else:
+                durability_note = (
+                    "Using local container/workspace directory without persistent volume attestation. "
+                    "Use backups for durable recovery."
+                )
+        elif writable and (verified_flag or has_marker):
+            mount_type = "verified_persistent"
+            durability_verified = True
+            durability_note = (
+                "Configured storage volume has passed operator restart durability verification."
+            )
+        else:
+            mount_type = "configured_unverified"
+            durability_verified = False
+            durability_note = (
+                "Custom storage path configured and writable, but cross-restart persistence has NOT been "
+                "verified on this host. Do not assume survival across Render restarts until tested."
+            )
+
+        return {
+            "mount_type": mount_type,
+            "durability_verified": durability_verified,
+            "durability_note": durability_note,
+            "configured_custom_dir": has_custom_path,
+            "is_render_runtime": is_render,
+        }
 
     def ensure_storage_directories(self) -> None:
         """Ensures all essential storage subdirectories exist."""
@@ -172,6 +285,9 @@ class StorageManager:
         else:
             status = "healthy"
 
+        classification = self.classify_storage_mount(base_dir, writable)
+        separate_overrides = self.has_separate_dir_overrides()
+
         return {
             "status": status,
             "base_dir": base_dir,
@@ -188,7 +304,12 @@ class StorageManager:
                 "shares": shares_count,
                 "backups": backups_count,
             },
-            "mount_type": "ephemeral_container" if "render" in os.environ.get("RENDER_SERVICE_ID", "").lower() or not os.environ.get("OPENDATALENS_STORAGE_DIR") else "persistent_volume"
+            "mount_type": classification["mount_type"],
+            "durability_verified": classification["durability_verified"],
+            "durability_note": classification["durability_note"],
+            "configured_custom_dir": classification["configured_custom_dir"],
+            "is_render_runtime": classification["is_render_runtime"],
+            "separate_dir_overrides": separate_overrides,
         }
 
     @staticmethod

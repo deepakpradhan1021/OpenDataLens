@@ -5,13 +5,14 @@ Designed for Render 512 MB Container Free Tier with Zero External DB Overhead
 """
 
 import os
+import copy
 import uuid
 import logging
 import threading
 from typing import Dict, List, Optional, Any, Tuple
 from collections import deque
 from datetime import datetime, timezone
-from backend.api.logging_config import mask_session_id, sanitize_dict_fields
+from backend.api.logging_config import mask_session_id, sanitize_dict_fields, sanitize_message_text
 
 logger = logging.getLogger("OpenDataLens.Audit")
 
@@ -172,6 +173,150 @@ class AuditLogger:
         paginated = filtered[offset : offset + max(1, min(100, limit))]
 
         return paginated, total_count
+
+    def export_events(self) -> List[Dict[str, Any]]:
+        """
+        Exports all retained audit events in chronological order (oldest first)
+        using a deep copy for safe backup serialization.
+        """
+        with self._lock:
+            return copy.deepcopy(list(self._buffer))
+
+    def snapshot_state(self) -> List[Dict[str, Any]]:
+        """Captures an exact rollback snapshot of the current audit buffer."""
+        with self._lock:
+            return copy.deepcopy(list(self._buffer))
+
+    def restore_state(self, snapshot: List[Dict[str, Any]]) -> None:
+        """Restores the audit buffer from an earlier rollback snapshot."""
+        with self._lock:
+            self._buffer = deque(copy.deepcopy(snapshot), maxlen=AUDIT_BUFFER_MAX_SIZE)
+
+    @staticmethod
+    def _parse_utc_timestamp(ts_str: str) -> datetime:
+        """Parses an ISO-8601 timestamp and normalizes it to UTC."""
+        cleaned = ts_str.strip()
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    @classmethod
+    def validate_audit_records(cls, records: Any) -> Tuple[bool, str, List[Dict[str, Any]]]:
+        """
+        Validates an imported list of audit records for structural integrity,
+        valid UTC timestamps, outcome values, and privacy/log-injection safety.
+        """
+        if not isinstance(records, list):
+            return False, "Audit trail must be a JSON array of event records.", []
+
+        if len(records) > 5000:
+            return False, "Audit trail exceeds maximum allowed record count (5000).", []
+
+        validated: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for idx, rec in enumerate(records):
+            if not isinstance(rec, dict):
+                return False, f"Audit record at index {idx} is not a JSON object.", []
+
+            event_id = rec.get("event_id")
+            timestamp = rec.get("timestamp")
+            event_type = rec.get("event_type")
+            actor_category = rec.get("actor_category")
+            action = rec.get("action")
+            outcome = rec.get("outcome")
+
+            if not isinstance(event_id, str) or not event_id.strip():
+                return False, f"Audit record at index {idx} is missing valid 'event_id'.", []
+            if not isinstance(timestamp, str) or not timestamp.strip():
+                return False, f"Audit record at index {idx} is missing valid 'timestamp'.", []
+            try:
+                cls._parse_utc_timestamp(timestamp)
+            except Exception:
+                return False, f"Audit record at index {idx} has invalid ISO-8601 'timestamp'.", []
+
+            if not isinstance(event_type, str) or not event_type.strip():
+                return False, f"Audit record at index {idx} is missing valid 'event_type'.", []
+            if not isinstance(actor_category, str) or not actor_category.strip():
+                return False, f"Audit record at index {idx} is missing valid 'actor_category'.", []
+            if not isinstance(action, str) or not action.strip():
+                return False, f"Audit record at index {idx} is missing valid 'action'.", []
+            if not isinstance(outcome, str) or outcome.lower() not in ("success", "failure"):
+                return False, f"Audit record at index {idx} has invalid 'outcome' (must be success or failure).", []
+
+            eid = event_id.strip()
+            if eid in seen_ids:
+                continue
+            seen_ids.add(eid)
+
+            session_ref = rec.get("session_ref")
+            if session_ref is not None:
+                session_ref = mask_session_id(str(session_ref)) if len(str(session_ref)) > 14 and "..." not in str(session_ref) else sanitize_message_text(str(session_ref))
+
+            metadata = rec.get("metadata")
+            clean_meta = sanitize_dict_fields(metadata) if isinstance(metadata, dict) else {}
+
+            validated.append({
+                "event_id": eid,
+                "timestamp": timestamp.strip(),
+                "event_type": sanitize_message_text(event_type.strip()),
+                "actor_category": sanitize_message_text(actor_category.strip()),
+                "session_ref": session_ref,
+                "action": sanitize_message_text(action.strip()),
+                "target_resource": sanitize_message_text(str(rec["target_resource"])) if rec.get("target_resource") is not None else None,
+                "outcome": outcome.lower(),
+                "request_id": sanitize_message_text(str(rec["request_id"])) if rec.get("request_id") is not None else None,
+                "metadata": clean_meta,
+            })
+
+        return True, "ok", validated
+
+    def restore_events(self, records: Any, preserve_existing: bool = True) -> Dict[str, int]:
+        """
+        Validates and restores audit records into the bounded buffer,
+        preserving chronological ordering and deduplicating by event_id.
+        """
+        ok, err, validated_records = self.validate_audit_records(records)
+        if not ok:
+            raise ValueError(f"Invalid audit trail in backup: {err}")
+
+        with self._lock:
+            if preserve_existing:
+                combined_by_id: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+                seq = 0
+                for existing in self._buffer:
+                    eid = existing.get("event_id")
+                    if eid and eid not in combined_by_id:
+                        combined_by_id[eid] = (seq, copy.deepcopy(existing))
+                        seq += 1
+                dedup_skipped = 0
+                applied = 0
+                for incoming in validated_records:
+                    eid = incoming["event_id"]
+                    if eid in combined_by_id:
+                        dedup_skipped += 1
+                    else:
+                        combined_by_id[eid] = (seq, incoming)
+                        seq += 1
+                        applied += 1
+                merged_items = list(combined_by_id.values())
+            else:
+                merged_items = [(idx, rec) for idx, rec in enumerate(validated_records)]
+                applied = len(validated_records)
+                dedup_skipped = 0
+
+            # Sort chronologically by UTC timestamp, then original insertion sequence on ties
+            merged_items.sort(key=lambda item: (self._parse_utc_timestamp(item[1]["timestamp"]), item[0]))
+            sorted_records = [item[1] for item in merged_items][-AUDIT_BUFFER_MAX_SIZE:]
+            self._buffer = deque(sorted_records, maxlen=AUDIT_BUFFER_MAX_SIZE)
+
+            return {
+                "restored_count": applied if preserve_existing else len(sorted_records),
+                "deduplicated_skipped": dedup_skipped,
+                "total_in_buffer": len(self._buffer),
+            }
 
     def clear_events(self) -> None:
         """

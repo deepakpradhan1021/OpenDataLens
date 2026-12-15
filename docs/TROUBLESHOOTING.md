@@ -113,3 +113,19 @@ If your browser workspace becomes unresponsive due to corrupted local storage:
 2. Click **Reset Workspace**.
 3. Confirm the reset dialog.
 4. The application will clear in-memory and local session pointers, generate a fresh cryptographic workspace token, and reload the interface to a clean initial state.
+
+---
+
+## 8. Disaster Recovery, Backup Signing & Persistent Storage
+
+### Error: "Backup creation/restoration is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes" (HTTP 503)
+- **Cause:** The server operates fail-closed when `OPENDATALENS_SECRET_KEY` is missing, shorter than 32 random bytes (64 hex chars), low-entropy, or set to an exposed placeholder/legacy string.
+- **Resolution:** Generate a cryptographically random secret (`openssl rand -hex 32` or `python -c "import secrets; print(secrets.token_urlsafe(32))"`) and set `OPENDATALENS_SECRET_KEY` in your backend environment variables. The rest of the application remains operational while backups are disabled.
+
+### Error: "Archive integrity verification failed: invalid, forged, or untrusted HMAC signature" (HTTP 400)
+- **Cause:** The uploaded archive was modified, signed with a different `OPENDATALENS_SECRET_KEY`, or generated with the legacy insecure fallback key from earlier Phase 7.5 builds.
+- **Resolution:** Legacy fallback-signed archives are intentionally rejected with no bypass. Configure a strong `OPENDATALENS_SECRET_KEY` and generate a fresh trusted backup snapshot via `/admin` &rarr; **Disaster Recovery** &rarr; **Create Backup Snapshot**.
+
+### Notice: Storage Mount Status shows `ephemeral_container` or `configured_unverified`
+- **Cause:** Either `OPENDATALENS_STORAGE_DIR` is not mounted to a Render Persistent Disk, or cross-restart durability has not yet been verified via an operator restart test.
+- **Resolution:** See [docs/DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) Runbook 4 for mounting a persistent disk on Render and running a restart verification test before relying on server-side disk persistence.

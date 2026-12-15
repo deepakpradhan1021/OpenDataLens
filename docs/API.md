@@ -209,7 +209,7 @@ Prunes the in-memory audit log buffer and logs an `admin_audit_clear` event as t
 - **Response `200 OK`:** `{"status": "cleared", "message": "Audit event buffer successfully pruned."}`
 
 ### `GET /api/admin/storage/health`
-Returns storage directory health, write canary test results, capacity metrics, and stored file counts.
+Returns storage directory health, write canary test results, capacity metrics, stored file counts, and truthful mount durability classification.
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:**
 ```json
@@ -229,12 +229,17 @@ Returns storage directory health, write canary test results, capacity metrics, a
     "shares": 2,
     "backups": 1
   },
-  "mount_type": "persistent_volume"
+  "mount_type": "configured_unverified",
+  "durability_verified": false,
+  "durability_note": "Custom storage path configured and writable, but cross-restart persistence has NOT been verified on this host.",
+  "configured_custom_dir": true,
+  "is_render_runtime": false,
+  "separate_dir_overrides": false
 }
 ```
 
 ### `GET /api/admin/backup/status`
-Returns disaster recovery archive inventory, last backup details, and storage health.
+Returns disaster recovery archive inventory, fail-closed HMAC signing configuration status, last backup details, and storage health.
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:**
 ```json
@@ -248,14 +253,18 @@ Returns disaster recovery archive inventory, last backup details, and storage he
   },
   "backups_dir": "/app/storage/backups",
   "available_backups": [ ... ],
+  "signing_configured": true,
+  "signing_status": "configured",
+  "backup_enabled": true,
+  "canonical_secret_env": "OPENDATALENS_SECRET_KEY",
   "storage_health": { ... }
 }
 ```
 
 ### `POST /api/admin/backup/create`
-Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing projects, shares, audit trails, telemetry, and signed `manifest.json`.
+Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing projects, datasets, shares, audit trails, telemetry, and HMAC-SHA256 signed `manifest.json`. Fails closed with HTTP `503` if `OPENDATALENS_SECRET_KEY` is missing or weak (< 32 random bytes).
 - **Headers:** `X-Admin-Key: <key>`
-- **Query Parameters:** `note` *(optional)*: Administrative reason or label.
+- **Query Parameters:** `note` *(optional, max 200 chars)*: Administrative reason or label.
 - **Response `200 OK`:**
 ```json
 {
@@ -273,29 +282,40 @@ Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing pro
   }
 }
 ```
+- **Response `503 Service Unavailable`:** Signing key missing or insufficient (`OPENDATALENS_SECRET_KEY`).
 
 ### `GET /api/admin/backup/download`
-Downloads the latest Disaster Recovery bundle as a `.zip` archive, or a specific archive if `filename` is provided.
+Downloads the latest Disaster Recovery bundle as a `.zip` archive, or a specific archive if `filename` is provided. Rejects path traversal tokens with HTTP `400 Bad Request`.
 - **Headers:** `X-Admin-Key: <key>`
-- **Query Parameters:** `filename` *(optional)*: Specific backup filename to download.
+- **Query Parameters:** `filename` *(optional, max 200 chars)*: Specific backup filename to download.
 - **Response `200 OK`:** Binary stream (`Content-Type: application/zip`, `Content-Disposition: attachment; filename=...`).
+- **Response `400 Bad Request`:** Invalid or unsafe filename requested.
 
 ### `POST /api/admin/backup/restore`
-Restores system projects and shares from uploaded Disaster Recovery archive. Enforces Zip-Slip validation, decompression ratio checks, and HMAC signature verification.
+Transactionally restores system projects, datasets, shares, audit logs, and operational telemetry from an uploaded Disaster Recovery archive. Enforces streaming size limits (50 MB max, HTTP `413`), fail-closed HMAC signature verification, strict archive member/extension allowlists, Zip-Slip validation, checksum verification, and automatic pre-commit rollback on any failure.
 - **Headers:** `X-Admin-Key: <key>`
 - **Form Data:** `file`: `.odlbkp.zip` / `.zip` archive.
-- **Query Parameters:** `preserve_existing`: Boolean (default `true`) whether to merge or clean before restore.
+- **Query Parameters:** `preserve_existing`: Boolean (default `true`) whether to merge (`true`) or cleanly replace (`false`) existing server state.
 - **Response `200 OK`:**
 ```json
 {
   "status": "restored",
   "backup_id": "e4f5g6h7-1111-2222-3333-444455556666",
   "created_at": "2026-11-24T09:35:00Z",
+  "preserve_existing": true,
   "projects_restored": 4,
+  "project_datasets_restored": 3,
   "shares_restored": 2,
-  "signature_valid": true
+  "audit_events_restored": 10,
+  "telemetry_restored": true,
+  "signature_valid": true,
+  "rollback_protected": true,
+  "atomicity_scope": "two_phase_rollback"
 }
 ```
+- **Response `400 Bad Request`:** Invalid ZIP, forged/untrusted HMAC signature, checksum mismatch, unexpected file, or schema validation failure.
+- **Response `413 Content Too Large`:** Archive exceeds 50 MB limit.
+- **Response `503 Service Unavailable`:** Signing key missing or insufficient (`OPENDATALENS_SECRET_KEY`).
 
 ---
 

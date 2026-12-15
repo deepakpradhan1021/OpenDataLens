@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test.describe("Phase 7.5 Disaster Recovery & Storage Resilience", () => {
+test.describe("Phase 7.5 & 7.5.1 Disaster Recovery & Storage Resilience", () => {
   test.beforeEach(async ({ page }) => {
     // Suppress onboarding tour popup
     await page.addInitScript(() => {
@@ -77,6 +77,10 @@ test.describe("Phase 7.5 Disaster Recovery & Storage Resilience", () => {
         contentType: "application/json",
         body: JSON.stringify({
           total_backups: 1,
+          signing_configured: true,
+          signing_status: "configured",
+          backup_enabled: true,
+          canonical_secret_env: "OPENDATALENS_SECRET_KEY",
           last_backup: {
             filename: "opendatalens_backup_20261124_093000_a1b2c3d4.odlbkp.zip",
             size_bytes: 524288,
@@ -98,7 +102,9 @@ test.describe("Phase 7.5 Disaster Recovery & Storage Resilience", () => {
             writable: true,
             disk: { total_mb: 10240.0, used_mb: 2048.0, free_mb: 8192.0, percent_used: 20.0 },
             counts: { projects: 4, shares: 2, backups: 1 },
-            mount_type: "persistent_volume",
+            mount_type: "configured_unverified",
+            durability_verified: false,
+            durability_note: "Custom storage path configured and writable, but cross-restart persistence has NOT been verified on this host.",
           },
         }),
       });
@@ -124,48 +130,203 @@ test.describe("Phase 7.5 Disaster Recovery & Storage Resilience", () => {
   test("should unlock admin portal and navigate to Disaster Recovery tab", async ({ page }) => {
     await page.goto("/admin");
 
-    // Login with valid admin key
     await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
     await page.click('button:has-text("Unlock Admin Portal")');
 
-    // Wait for Dashboard to render
     await expect(page.getByText("Operational Admin Center")).toBeVisible();
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
 
-    // Click on Disaster Recovery tab
-    await page.click('button:has-text("Disaster Recovery")');
-
-    // Verify Disaster Recovery section is displayed
     await expect(page.getByText("Server Disaster Recovery Engine")).toBeVisible();
     await expect(page.getByText("Storage Mount Status")).toBeVisible();
     await expect(page.getByText("Client IndexedDB Workspaces")).toBeVisible();
   });
 
-  test("should display storage health metrics and available backups inventory", async ({ page }) => {
+  test("should display truthful storage durability metrics and backups inventory", async ({ page }) => {
     await page.goto("/admin");
     await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
     await page.click('button:has-text("Unlock Admin Portal")');
-    await page.click('button:has-text("Disaster Recovery")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
 
-    // Check storage health display
+    await expect(page.getByText("configured_unverified")).toBeVisible();
+    await expect(page.getByText(/Restart-unverified/i)).toBeVisible();
     await expect(page.getByText("8192 MB")).toBeVisible();
     await expect(page.getByText("4 proj / 2 shares")).toBeVisible();
 
-    // Check backup inventory
     await expect(page.getByText("opendatalens_backup_20261124_093000_a1b2c3d4.odlbkp.zip")).toBeVisible();
     await expect(page.getByRole("table").getByRole("button", { name: "Download" })).toBeVisible();
   });
 
-  test("should trigger backup creation and show confirmation notification", async ({ page }) => {
+  test("should trigger backup creation and archive download", async ({ page }) => {
+    await page.route("**/api/admin/backup/download*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/zip",
+        headers: {
+          "Content-Disposition": 'attachment; filename="opendatalens_backup_20261124_093000_a1b2c3d4.odlbkp.zip"',
+        },
+        body: Buffer.from("PK\x05\x06" + "\x00".repeat(18)),
+      });
+    });
+
     await page.goto("/admin");
     await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
     await page.click('button:has-text("Unlock Admin Portal")');
-    await page.click('button:has-text("Disaster Recovery")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
 
-    // Fill optional note and click create backup
     await page.fill('input[placeholder="e.g. Pre-deployment snapshot, monthly archive..."]', "Automated E2E Test");
     await page.click('button:has-text("Create Backup Snapshot")');
-
-    // Verify success banner appears
     await expect(page.getByText("created successfully")).toBeVisible();
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("table").getByRole("button", { name: "Download" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toContain("opendatalens_backup_");
+  });
+
+  test("should show confirmation prompt and complete full restoration feedback", async ({ page }) => {
+    let seenPreserveParam: string | null = null;
+    await page.route("**/api/admin/backup/restore*", async (route) => {
+      const url = new URL(route.request().url());
+      seenPreserveParam = url.searchParams.get("preserve_existing");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "restored",
+          backup_id: "bkp-restored-1",
+          projects_restored: 3,
+          shares_restored: 2,
+          audit_events_restored: 14,
+          telemetry_restored: true,
+          signature_valid: true,
+        }),
+      });
+    });
+
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
+
+    // Switch mode to Clean Replace (preserve_existing=false)
+    await page.selectOption('select[aria-label="Restoration mode"]', "replace");
+
+    let dialogSeen = false;
+    page.once("dialog", async (dialog) => {
+      dialogSeen = true;
+      expect(dialog.message()).toContain("REPLACE all existing server projects");
+      await dialog.accept();
+    });
+
+    const fileInput = page.locator('input[type="file"][accept*=".odlbkp.zip"]');
+    await fileInput.setInputFiles({
+      name: "valid_backup.odlbkp.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("PK\x05\x06" + "\x00".repeat(18)),
+    });
+
+    await expect(page.getByText(/3 projects, 2 shares, 14 audit events and telemetry restored/i)).toBeVisible();
+    expect(dialogSeen).toBe(true);
+    expect(seenPreserveParam).toBe("false");
+  });
+
+  test("should display invalid archive and failed restoration feedback cleanly", async ({ page }) => {
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
+
+    // 1. Invalid archive / untrusted signature feedback (HTTP 400)
+    await page.route("**/api/admin/backup/restore*", async (route) => {
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({
+          detail: "Backup restoration rejected: Archive integrity verification failed: invalid, forged, or untrusted HMAC signature.",
+        }),
+      });
+    });
+
+    page.once("dialog", (d) => d.accept());
+    const fileInput = page.locator('input[type="file"][accept*=".odlbkp.zip"]');
+    await fileInput.setInputFiles({
+      name: "forged.odlbkp.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("forged"),
+    });
+    await expect(page.getByText(/invalid, forged, or untrusted HMAC signature/i)).toBeVisible();
+
+    // 2. Server failure / rollback feedback (HTTP 500)
+    await page.unroute("**/api/admin/backup/restore*");
+    await page.route("**/api/admin/backup/restore*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          detail: "Backup restoration failed safely. Any partial changes were rolled back.",
+        }),
+      });
+    });
+
+    page.once("dialog", (d) => d.accept());
+    await fileInput.setInputFiles({
+      name: "failed_commit.odlbkp.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("zip"),
+    });
+    await expect(page.getByText(/partial changes were rolled back/i)).toBeVisible();
+  });
+
+  test("should show missing signing key warning and disable actions safely", async ({ page }) => {
+    await page.unroute("**/api/admin/backup/status");
+    await page.route("**/api/admin/backup/status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total_backups: 0,
+          signing_configured: false,
+          signing_status: "missing",
+          backup_enabled: false,
+          canonical_secret_env: "OPENDATALENS_SECRET_KEY",
+          last_backup: null,
+          backups_dir: "/app/storage/backups",
+          available_backups: [],
+          storage_health: {
+            status: "healthy",
+            base_dir: "/app/storage",
+            writable: true,
+            disk: { total_mb: 10240.0, used_mb: 100.0, free_mb: 10140.0, percent_used: 1.0 },
+            counts: { projects: 0, shares: 0, backups: 0 },
+            mount_type: "ephemeral_container",
+            durability_verified: false,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
+
+    await expect(page.getByText(/Backup Signing Key Not Configured/i)).toBeVisible();
+    await expect(page.getByText("OPENDATALENS_SECRET_KEY")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create Backup Snapshot" })).toBeDisabled();
+    await expect(page.locator('input[type="file"][accept*=".odlbkp.zip"]')).toBeDisabled();
+  });
+
+  test("should render Disaster Recovery cleanly on mobile viewport without horizontal overflow", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Recovery")');
+
+    await expect(page.getByText("Server Disaster Recovery Engine")).toBeVisible();
+    const hasOverflow = await page.evaluate(() => {
+      return document.documentElement.scrollWidth > window.innerWidth;
+    });
+    expect(hasOverflow).toBe(false);
   });
 });

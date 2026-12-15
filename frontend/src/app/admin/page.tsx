@@ -135,6 +135,7 @@ export default function AdminTelemetryPage() {
   const [backupActionError, setBackupActionError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [preserveExistingOnRestore, setPreserveExistingOnRestore] = useState(true);
   const [backupNote, setBackupNote] = useState("");
   const [clientBackupLoading, setClientBackupLoading] = useState(false);
 
@@ -257,8 +258,12 @@ export default function AdminTelemetryPage() {
     const file = e.target.files?.[0];
     if (!file || !adminKey) return;
 
+    const modeDesc = preserveExistingOnRestore
+      ? "merge with existing projects and shares (preserve existing items)"
+      : "REPLACE all existing server projects, shares, audit logs, and telemetry with the archive contents";
+
     const confirmed = window.confirm(
-      "WARNING: Restoring system state will merge or update projects and shares from the archive. Continue?"
+      `WARNING: Restoring system state will ${modeDesc}. Transactional rollback protects against partial writes. Continue?`
     );
     if (!confirmed) {
       e.target.value = "";
@@ -269,9 +274,11 @@ export default function AdminTelemetryPage() {
     setBackupActionNotice(null);
     setBackupActionError(null);
     try {
-      const res = await api.restoreAdminBackup(adminKey, file, true);
+      const res = await api.restoreAdminBackup(adminKey, file, preserveExistingOnRestore);
+      const auditCount = res.audit_events_restored ?? 0;
+      const telemetryLabel = res.telemetry_restored ? "and telemetry restored" : "(telemetry skipped)";
       setBackupActionNotice(
-        `Restoration successful: ${res.projects_restored} projects and ${res.shares_restored} shares restored.`
+        `Restoration successful: ${res.projects_restored} projects, ${res.shares_restored} shares, ${auditCount} audit events ${telemetryLabel}.`
       );
       await fetchBackupData();
       await fetchTelemetryData();
@@ -1202,6 +1209,25 @@ export default function AdminTelemetryPage() {
         {/* ================================================================= */}
         {activeTab === "recovery" && (
           <div className="space-y-6">
+            {/* Signing Configuration Warning (Fail-Closed Notice) */}
+            {backupStatus?.signing_configured === false && (
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                <div className="space-y-1">
+                  <div className="font-semibold">
+                    Backup Signing Key Not Configured ({backupStatus.signing_status || "unconfigured"})
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    Server backup creation and restoration are disabled for security. Configure{" "}
+                    <code className="px-1 py-0.5 rounded bg-amber-500/20 font-mono">
+                      {backupStatus.canonical_secret_env || "OPENDATALENS_SECRET_KEY"}
+                    </code>{" "}
+                    with at least 32 random bytes on the backend to enable HMAC-signed archives.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Status & Error Alerts */}
             {backupActionNotice && (
               <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
@@ -1235,8 +1261,16 @@ export default function AdminTelemetryPage() {
                     }`}
                   />
                 </div>
-                <div className="text-[11px] text-muted-foreground">
-                  Writable: {storageHealth?.writable ? "Yes (rw)" : "No (ro)"} • {storageHealth?.mount_type || "ephemeral"}
+                <div className="text-[11px] text-muted-foreground space-y-0.5">
+                  <div>
+                    Writable: {storageHealth?.writable ? "Yes (rw)" : "No (ro)"} •{" "}
+                    <span className="font-mono">{storageHealth?.mount_type || "ephemeral_container"}</span>
+                  </div>
+                  <div className="text-[10px]">
+                    {storageHealth?.durability_verified
+                      ? "Durability: Restart-verified persistent mount"
+                      : "Durability: Ephemeral / Restart-unverified"}
+                  </div>
                 </div>
               </div>
 
@@ -1262,7 +1296,9 @@ export default function AdminTelemetryPage() {
                   {storageHealth?.counts?.projects ?? 0} <span className="text-xs font-normal text-muted-foreground">proj</span> / {storageHealth?.counts?.shares ?? 0} <span className="text-xs font-normal text-muted-foreground">shares</span>
                 </div>
                 <div className="text-[11px] text-muted-foreground">
-                  Zero cloud DB • Render container disk
+                  {storageHealth?.durability_verified
+                    ? "Verified persistent filesystem storage"
+                    : "Container local disk • Export backups off-host"}
                 </div>
               </div>
 
@@ -1279,6 +1315,13 @@ export default function AdminTelemetryPage() {
                 </div>
               </div>
             </div>
+
+            {storageHealth?.durability_note && (
+              <div className="p-3.5 rounded-xl border border-border bg-muted/20 text-xs text-muted-foreground flex items-start gap-2">
+                <Server className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
+                <span>{storageHealth.durability_note}</span>
+              </div>
+            )}
 
             {/* 2. Disaster Recovery Control Operations */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1309,7 +1352,7 @@ export default function AdminTelemetryPage() {
                   <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <button
                       onClick={handleCreateBackup}
-                      disabled={creatingBackup}
+                      disabled={creatingBackup || backupStatus?.signing_configured === false}
                       className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition-all flex items-center gap-2"
                     >
                       {creatingBackup ? (
@@ -1337,22 +1380,41 @@ export default function AdminTelemetryPage() {
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-border space-y-2">
+                <div className="pt-4 border-t border-border space-y-2.5">
                   <label className="text-xs font-semibold text-foreground flex items-center gap-2">
                     <Upload className="w-3.5 h-3.5 text-emerald-500" />
                     <span>Restore Server from Backup Archive</span>
                   </label>
                   <p className="text-[11px] text-muted-foreground">
-                    Upload a verified .odlbkp.zip archive. Performs atomic staging, Zip-Slip verification, and cryptographic signature check.
+                    Upload a verified .odlbkp.zip archive. Performs transactional staging, Zip-Slip verification, checksum validation, and fail-closed HMAC signature checks.
                   </p>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="text-muted-foreground font-medium">Mode:</span>
+                    <select
+                      aria-label="Restoration mode"
+                      value={preserveExistingOnRestore ? "preserve" : "replace"}
+                      onChange={(e) => setPreserveExistingOnRestore(e.target.value === "preserve")}
+                      disabled={restoringBackup || backupStatus?.signing_configured === false}
+                      className="px-2.5 py-1 rounded-lg border border-border bg-background text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+                    >
+                      <option value="preserve">Merge (Preserve Existing Data)</option>
+                      <option value="replace">Clean Replace (Overwrite All)</option>
+                    </select>
+                  </div>
                   <div className="pt-1">
-                    <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-dashed border-emerald-500/40 hover:border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium cursor-pointer transition-all">
+                    <label
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-dashed text-xs font-medium transition-all ${
+                        restoringBackup || backupStatus?.signing_configured === false
+                          ? "border-border bg-muted/40 text-muted-foreground opacity-60 cursor-not-allowed"
+                          : "border-emerald-500/40 hover:border-emerald-500 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 cursor-pointer"
+                      }`}
+                    >
                       <Upload className="w-3.5 h-3.5" />
                       <span>{restoringBackup ? "Restoring Archive..." : "Select Archive File (.odlbkp.zip)"}</span>
                       <input
                         type="file"
                         accept=".zip,.odlbkp.zip"
-                        disabled={restoringBackup}
+                        disabled={restoringBackup || backupStatus?.signing_configured === false}
                         onChange={handleRestoreBackup}
                         className="hidden"
                       />

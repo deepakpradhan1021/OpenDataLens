@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from core.telemetry import telemetry_collector
 from core.audit_logger import audit_logger, AuditEventType
 from core.storage_manager import storage_manager
-from core.backup_manager import backup_manager
+from core.backup_manager import backup_manager, BackupConfigurationError, MAX_BACKUP_ARCHIVE_BYTES
 
 logger = logging.getLogger("OpenDataLens.Admin")
 
@@ -370,26 +370,37 @@ def get_admin_backup_status(
 @router.post("/backup/create")
 def create_admin_backup(
     request: Request,
-    note: str = Query("", description="Optional administrative note or reason for backup"),
+    note: str = Query("", max_length=200, description="Optional administrative note or reason for backup"),
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     authorization: Optional[str] = Header(None, alias="Authorization"),
 ) -> Dict[str, Any]:
     """
     Generates a full system Disaster Recovery archive (.odlbkp.zip) containing projects, shares, audit trail, and telemetry.
-    Requires valid admin credentials.
+    Requires valid admin credentials and configured OPENDATALENS_SECRET_KEY (32+ bytes).
     """
     key = extract_admin_key(request, x_admin_key, authorization)
     verify_admin_access(request, key)
 
     client_ip = get_client_ip(request)
-    result = backup_manager.create_system_backup(actor=f"admin_{client_ip}", note=note)
-    return result
+    try:
+        return backup_manager.create_system_backup(actor=f"admin_{client_ip}", note=note)
+    except BackupConfigurationError:
+        audit_logger.log_event(
+            event_type=AuditEventType.ADMIN_BACKUP_CREATE,
+            actor=f"admin_{client_ip}",
+            outcome="failure",
+            details={"reason": "signing_key_unconfigured"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backup creation is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes.",
+        )
 
 
 @router.get("/backup/download")
 def download_admin_backup(
     request: Request,
-    filename: Optional[str] = Query(None, description="Specific backup filename, or latest if omitted"),
+    filename: Optional[str] = Query(None, max_length=200, description="Specific backup filename, or latest if omitted"),
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     authorization: Optional[str] = Header(None, alias="Authorization"),
 ):
@@ -402,15 +413,26 @@ def download_admin_backup(
 
     backups_dir = storage_manager.get_backups_dir()
     if filename:
-        # Zip-Slip defense on requested filename
-        safe_path = backup_manager.validate_safe_zip_entry(backups_dir, filename)
+        # Strict single-filename & Zip-Slip defense on requested filename
+        if "/" in filename or "\\" in filename or ".." in filename or "\x00" in filename:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid backup filename requested.",
+            )
+        try:
+            safe_path = backup_manager.validate_safe_zip_entry(backups_dir, filename)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid backup filename requested.",
+            )
         if not os.path.exists(safe_path) or not safe_path.endswith(".zip"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Backup file '{filename}' not found."
+                detail="Requested backup file was not found.",
             )
         download_path = safe_path
-        out_filename = filename
+        out_filename = os.path.basename(safe_path)
     else:
         latest = backup_manager.get_latest_backup_path()
         if not latest or not os.path.exists(latest):
@@ -437,37 +459,88 @@ async def restore_admin_backup(
     authorization: Optional[str] = Header(None, alias="Authorization"),
 ) -> Dict[str, Any]:
     """
-    Restores system projects and shares from uploaded Disaster Recovery archive.
-    Performs atomic staging extraction, Zip-Slip validation, and SHA-256 integrity verification.
+    Transactionally restores system projects, shares, audit logs, and telemetry from an uploaded backup archive.
+    Performs streaming upload size caps, HMAC verification, Zip-Slip validation, and rollback protection.
     Requires valid admin credentials.
     """
     key = extract_admin_key(request, x_admin_key, authorization)
     verify_admin_access(request, key)
 
+    client_ip = get_client_ip(request)
+    req_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
+
     try:
-        content = await file.read()
+        # Bounded streaming upload read to protect Render 512 MB RAM budget
+        chunks: List[bytes] = []
+        total_read = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > MAX_BACKUP_ARCHIVE_BYTES:
+                raise HTTPException(
+                    status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                    detail=f"Uploaded backup archive exceeds maximum allowed size of {MAX_BACKUP_ARCHIVE_BYTES // (1024*1024)} MB.",
+                )
+            chunks.append(chunk)
+
+        content = b"".join(chunks)
         if not content:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uploaded backup file is empty."
             )
 
-        client_ip = get_client_ip(request)
         result = backup_manager.restore_system_backup(
             archive_bytes=content,
             actor=f"admin_{client_ip}",
             preserve_existing=preserve_existing,
         )
         return result
+    except HTTPException:
+        raise
+    except BackupConfigurationError:
+        audit_logger.record_event(
+            event_type=AuditEventType.ADMIN_BACKUP_RESTORE,
+            actor_category="admin",
+            action="Backup restoration blocked: signing key not configured",
+            target_resource="/api/admin/backup/restore",
+            outcome="failure",
+            request_id=req_id,
+            metadata={"reason": "signing_key_unconfigured"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backup restoration is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes.",
+        )
     except ValueError as ve:
+        audit_logger.record_event(
+            event_type=AuditEventType.ADMIN_BACKUP_RESTORE,
+            actor_category="admin",
+            action="Backup restoration rejected during security validation",
+            target_resource="/api/admin/backup/restore",
+            outcome="failure",
+            request_id=req_id,
+            metadata={"reason": "validation_rejected"},
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(ve),
         )
     except Exception as e:
         logger.error(f"Backup restoration failed unexpectedly: {e}")
+        audit_logger.record_event(
+            event_type=AuditEventType.ADMIN_BACKUP_RESTORE,
+            actor_category="admin",
+            action="Backup restoration failed and rolled back",
+            target_resource="/api/admin/backup/restore",
+            outcome="failure",
+            request_id=req_id,
+            metadata={"reason": "internal_rollback"},
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Restoration failed: {str(e)}",
+            detail="Backup restoration failed safely. Any partial changes were rolled back.",
         )
 

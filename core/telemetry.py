@@ -6,6 +6,7 @@ Designed for Render 512 MB RAM Free Tier & Production Verification
 
 import os
 import sys
+import copy
 import time
 import math
 import hmac
@@ -475,6 +476,7 @@ class TelemetryCollector:
             active_jobs = self._active_jobs
 
         return {
+            "schema_version": "1.0",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "uptime_seconds": uptime_seconds,
             "system": {
@@ -511,6 +513,248 @@ class TelemetryCollector:
             },
             "storage": storage_health,
             "backup": backup_info,
+        }
+
+    # -------------------------------------------------------------------------
+    # Backup Export, Schema Validation & Transactional State Restoration
+    # -------------------------------------------------------------------------
+
+    def export_backup_snapshot(self) -> Dict[str, Any]:
+        """
+        Exports a sanitized, versioned telemetry snapshot including bounded latency samples
+        and full normalized route counters for disaster recovery backups.
+        """
+        snapshot = self.get_telemetry_snapshot()
+        with self._lock:
+            latency_samples = list(self._latency_buffer)
+            route_metrics_export = {
+                route: {
+                    "count": int(stats["count"]),
+                    "total_latency": round(float(stats["total_latency"]), 4),
+                    "errors": int(stats["errors"]),
+                    "max_latency": round(float(stats["max_latency"]), 4),
+                }
+                for route, stats in self._route_metrics.items()
+            }
+        snapshot["schema_version"] = "1.0"
+        snapshot["latency_samples"] = latency_samples
+        snapshot["route_metrics"] = route_metrics_export
+        return snapshot
+
+    def snapshot_state(self) -> Dict[str, Any]:
+        """Captures an in-memory rollback snapshot of restorable telemetry counters."""
+        with self._lock:
+            return {
+                "latency_buffer": list(self._latency_buffer),
+                "recent_requests": list(self._recent_requests),
+                "last_health_check_iso": self._last_health_check_iso,
+                "status_counts": dict(self._status_counts),
+                "route_metrics": copy.deepcopy(dict(self._route_metrics)),
+                "event_counters": dict(self._event_counters),
+            }
+
+    def restore_state(self, state: Dict[str, Any]) -> None:
+        """Restores internal telemetry buffers from a transactional rollback snapshot."""
+        with self._lock:
+            self._latency_buffer = deque(state.get("latency_buffer", []), maxlen=LATENCY_BUFFER_SIZE)
+            self._recent_requests = deque(state.get("recent_requests", []), maxlen=2000)
+            self._last_health_check_iso = state.get("last_health_check_iso")
+            self._status_counts = defaultdict(int, state.get("status_counts", {}))
+            self._route_metrics = defaultdict(
+                lambda: {"count": 0, "total_latency": 0.0, "errors": 0, "max_latency": 0.0}
+            )
+            for route, stats in state.get("route_metrics", {}).items():
+                self._route_metrics[route] = dict(stats)
+            for k in self._event_counters:
+                self._event_counters[k] = 0
+            for k, v in state.get("event_counters", {}).items():
+                self._event_counters[k] = v
+
+    @staticmethod
+    def validate_telemetry_snapshot(snapshot: Any) -> Tuple[bool, str]:
+        """
+        Validates imported telemetry snapshot schema, version compatibility,
+        numeric ranges, and absence of unsafe structures.
+        """
+        if not isinstance(snapshot, dict):
+            return False, "Telemetry snapshot must be a JSON object."
+
+        schema_ver = snapshot.get("schema_version")
+        if schema_ver is not None and str(schema_ver) not in ("1.0", "1.0.0"):
+            return False, f"Unsupported telemetry schema version: {schema_ver}."
+
+        requests_sec = snapshot.get("requests")
+        if requests_sec is not None:
+            if not isinstance(requests_sec, dict):
+                return False, "Telemetry 'requests' section must be an object."
+            dist = requests_sec.get("status_distribution")
+            if dist is not None:
+                if not isinstance(dist, dict):
+                    return False, "Telemetry 'status_distribution' must be an object."
+                for code_cat, val in dist.items():
+                    if code_cat not in ("2xx", "3xx", "4xx", "5xx"):
+                        return False, f"Unexpected status distribution category: {code_cat}."
+                    if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                        return False, f"Invalid status count for '{code_cat}'."
+
+        events_sec = snapshot.get("events")
+        if events_sec is not None:
+            if not isinstance(events_sec, dict):
+                return False, "Telemetry 'events' section must be an object."
+            for k, v in events_sec.items():
+                if not isinstance(k, str) or len(k) > 100:
+                    return False, "Invalid event counter name in telemetry."
+                if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+                    return False, f"Invalid event counter value for '{k}'."
+
+        latency_samples = snapshot.get("latency_samples")
+        if latency_samples is not None:
+            if not isinstance(latency_samples, list) or len(latency_samples) > LATENCY_BUFFER_SIZE:
+                return False, "Invalid or oversized 'latency_samples' in telemetry."
+            for val in latency_samples:
+                if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val) or val < 0:
+                    return False, "Invalid latency sample value in telemetry."
+
+        route_metrics = snapshot.get("route_metrics")
+        if route_metrics is not None:
+            if not isinstance(route_metrics, dict):
+                return False, "Telemetry 'route_metrics' must be an object."
+            for rpath, stats in route_metrics.items():
+                if not isinstance(rpath, str) or not isinstance(stats, dict):
+                    return False, "Invalid entry in telemetry 'route_metrics'."
+                for int_field in ("count", "errors"):
+                    v = stats.get(int_field, 0)
+                    if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+                        return False, f"Invalid '{int_field}' in route metrics for '{rpath}'."
+                for flt_field in ("total_latency", "max_latency"):
+                    v = stats.get(flt_field, 0.0)
+                    if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v < 0:
+                        return False, f"Invalid '{flt_field}' in route metrics for '{rpath}'."
+
+        slow_eps = snapshot.get("slow_endpoints")
+        if slow_eps is not None:
+            if not isinstance(slow_eps, list):
+                return False, "Telemetry 'slow_endpoints' must be a list."
+            for ep in slow_eps:
+                if not isinstance(ep, dict) or not isinstance(ep.get("route"), str):
+                    return False, "Invalid item in telemetry 'slow_endpoints'."
+
+        system_sec = snapshot.get("system")
+        if system_sec is not None:
+            if not isinstance(system_sec, dict):
+                return False, "Telemetry 'system' section must be an object."
+            lhc = system_sec.get("last_health_check")
+            if lhc is not None:
+                if not isinstance(lhc, str):
+                    return False, "Invalid 'last_health_check' timestamp type."
+                try:
+                    cleaned = lhc[:-1] + "+00:00" if lhc.endswith("Z") else lhc
+                    datetime.fromisoformat(cleaned)
+                except Exception:
+                    return False, "Invalid ISO-8601 'last_health_check' timestamp."
+
+        if requests_sec is None and events_sec is None and route_metrics is None and slow_eps is None:
+            return False, "Telemetry snapshot contains no recognizable metrics sections."
+
+        return True, "ok"
+
+    def restore_telemetry_snapshot(
+        self,
+        snapshot: Dict[str, Any],
+        preserve_existing: bool = True
+    ) -> Dict[str, Any]:
+        """
+        Validates and restores operational counters, route metrics, latency samples,
+        and health check timestamps from a verified telemetry backup snapshot.
+        """
+        ok, err = self.validate_telemetry_snapshot(snapshot)
+        if not ok:
+            raise ValueError(f"Invalid telemetry snapshot in backup: {err}")
+
+        requests_sec = snapshot.get("requests") or {}
+        dist = requests_sec.get("status_distribution") or {}
+        events_sec = snapshot.get("events") or {}
+        latency_samples = snapshot.get("latency_samples")
+        route_metrics = snapshot.get("route_metrics")
+        slow_eps = snapshot.get("slow_endpoints") or []
+        system_sec = snapshot.get("system") or {}
+        incoming_health_ts = system_sec.get("last_health_check")
+
+        with self._lock:
+            if not preserve_existing:
+                self._status_counts.clear()
+                self._route_metrics.clear()
+                self._latency_buffer.clear()
+                self._recent_requests.clear()
+                for k in self._event_counters:
+                    self._event_counters[k] = 0
+                self._last_health_check_iso = None
+
+            # 1. Restore status code distribution
+            restored_reqs = 0
+            for cat in ("2xx", "3xx", "4xx", "5xx"):
+                val = int(dist.get(cat, 0))
+                if val > 0:
+                    self._status_counts[cat] += val
+                    restored_reqs += val
+
+            # 2. Restore event counters
+            restored_events = 0
+            for k, v in events_sec.items():
+                if int(v) >= 0:
+                    if preserve_existing:
+                        self._event_counters[k] = self._event_counters.get(k, 0) + int(v)
+                    else:
+                        self._event_counters[k] = int(v)
+                    restored_events += 1
+
+            # 3. Restore route metrics (prefer full route_metrics map; fallback to slow_endpoints)
+            routes_restored = 0
+            if isinstance(route_metrics, dict):
+                for rpath, stats in route_metrics.items():
+                    target = self._route_metrics[rpath]
+                    target["count"] += int(stats.get("count", 0))
+                    target["total_latency"] += float(stats.get("total_latency", 0.0))
+                    target["errors"] += int(stats.get("errors", 0))
+                    target["max_latency"] = max(target["max_latency"], float(stats.get("max_latency", 0.0)))
+                    routes_restored += 1
+            else:
+                for ep in slow_eps:
+                    rpath = ep["route"]
+                    cnt = int(ep.get("count", 0))
+                    avg_l = float(ep.get("avg_latency_ms", 0.0))
+                    max_l = float(ep.get("max_latency_ms", 0.0))
+                    errs = int(ep.get("errors", 0))
+                    target = self._route_metrics[rpath]
+                    target["count"] += cnt
+                    target["total_latency"] += avg_l * cnt
+                    target["errors"] += errs
+                    target["max_latency"] = max(target["max_latency"], max_l)
+                    routes_restored += 1
+
+            # 4. Restore latency samples
+            samples_restored = 0
+            if isinstance(latency_samples, list):
+                for val in latency_samples:
+                    self._latency_buffer.append(round(float(val), 2))
+                    samples_restored += 1
+            elif not preserve_existing:
+                lat_sec = snapshot.get("latency") or {}
+                if lat_sec.get("count", 0) > 0 and "avg_ms" in lat_sec:
+                    self._latency_buffer.append(round(float(lat_sec["avg_ms"]), 2))
+                    samples_restored = 1
+
+            # 5. Restore last health check timestamp
+            if incoming_health_ts:
+                if not self._last_health_check_iso or incoming_health_ts > self._last_health_check_iso:
+                    self._last_health_check_iso = incoming_health_ts
+
+        return {
+            "telemetry_restored": True,
+            "requests_restored": restored_reqs,
+            "routes_restored": routes_restored,
+            "events_restored": restored_events,
+            "latency_samples_restored": samples_restored,
         }
 
 
