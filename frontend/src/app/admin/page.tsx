@@ -135,6 +135,7 @@ export default function AdminTelemetryPage() {
   const [backupActionError, setBackupActionError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [resolvingIncidentId, setResolvingIncidentId] = useState<string | null>(null);
   const [preserveExistingOnRestore, setPreserveExistingOnRestore] = useState(true);
   const [backupNote, setBackupNote] = useState("");
   const [clientBackupLoading, setClientBackupLoading] = useState(false);
@@ -198,11 +199,13 @@ export default function AdminTelemetryPage() {
     [adminKey, auditFilterType, auditFilterOutcome, auditFilterActor, auditLimit]
   );
 
-  const fetchBackupData = useCallback(async (key?: string) => {
+  const fetchBackupData = useCallback(async (key?: string, clearError: boolean = true) => {
     const activeKey = key || adminKey;
     if (!activeKey) return;
     setBackupLoading(true);
-    setBackupActionError(null);
+    if (clearError) {
+      setBackupActionError(null);
+    }
     try {
       const res = await api.getAdminBackupStatus(activeKey);
       setBackupStatus(res);
@@ -284,10 +287,39 @@ export default function AdminTelemetryPage() {
       await fetchTelemetryData();
       await fetchAuditLogs(adminKey, 0);
     } catch (err: any) {
-      setBackupActionError(err.response?.data?.detail || "Failed to restore system backup.");
+      const data = err.response?.data;
+      if (data?.recovery_required && data?.next_action) {
+        setBackupActionError(`${data.detail} ${data.next_action}`);
+      } else {
+        setBackupActionError(data?.detail || "Failed to restore system backup.");
+      }
+      await fetchBackupData(undefined, false);
+      await fetchAuditLogs(adminKey, 0);
     } finally {
       setRestoringBackup(false);
       e.target.value = "";
+    }
+  };
+
+  const handleResolveIncident = async (incidentId: string) => {
+    if (!adminKey) return;
+    const confirmed = window.confirm(
+      `Confirm that recovery for incident '${incidentId}' is complete and permanently delete the preserved rollback snapshot?`
+    );
+    if (!confirmed) return;
+
+    setResolvingIncidentId(incidentId);
+    setBackupActionNotice(null);
+    setBackupActionError(null);
+    try {
+      await api.resolveRecoveryIncident(adminKey, incidentId, true);
+      setBackupActionNotice(`Recovery incident '${incidentId}' resolved and snapshot cleaned up.`);
+      await fetchBackupData();
+      await fetchAuditLogs(adminKey, 0);
+    } catch (err: any) {
+      setBackupActionError(err.response?.data?.detail || "Failed to resolve recovery incident.");
+    } finally {
+      setResolvingIncidentId(null);
     }
   };
 
@@ -1205,10 +1237,54 @@ export default function AdminTelemetryPage() {
         )}
 
         {/* ================================================================= */}
-        {/* TAB 3: DISASTER RECOVERY & BACKUPS (PHASE 7.5)                   */}
+        {/* TAB 3: DISASTER RECOVERY & BACKUPS (PHASE 7.5.2)                 */}
         {/* ================================================================= */}
         {activeTab === "recovery" && (
           <div className="space-y-6">
+            {/* Critical Incomplete-Rollback Recovery Alert Banner */}
+            {(backupStatus?.recovery_required || (backupStatus?.unresolved_recovery_incidents?.length || 0) > 0) && (
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-800 dark:text-rose-200 text-xs space-y-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-500" />
+                  <div className="space-y-1">
+                    <div className="font-bold text-sm">
+                      Recovery Required — Incomplete Restoration Rollback Detected
+                    </div>
+                    <p className="text-[11px] leading-relaxed">
+                      One or more restoration failures encountered secondary rollback errors. Pre-restoration recovery snapshots have been preserved safely on disk.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {(backupStatus?.unresolved_recovery_incidents || []).map((inc: any) => (
+                    <div
+                      key={inc.incident_id}
+                      className="p-3 rounded-lg bg-background/80 border border-rose-500/30 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5 text-[11px]">
+                        <div className="font-mono font-bold text-foreground">
+                          Incident: {inc.incident_id} ({inc.recovery_status})
+                        </div>
+                        <div className="text-muted-foreground">{inc.next_action}</div>
+                      </div>
+                      <button
+                        onClick={() => handleResolveIncident(inc.incident_id)}
+                        disabled={resolvingIncidentId === inc.incident_id}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[11px] font-semibold transition-all"
+                      >
+                        {resolvingIncidentId === inc.incident_id
+                          ? "Resolving..."
+                          : "Confirm Resolved & Cleanup Snapshot"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Signing Configuration Warning (Fail-Closed Notice) */}
             {backupStatus?.signing_configured === false && (
               <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2.5">
@@ -1224,6 +1300,21 @@ export default function AdminTelemetryPage() {
                     </code>{" "}
                     with at least 32 random bytes on the backend to enable HMAC-signed archives.
                   </p>
+                </div>
+              </div>
+            )}
+
+            {/* Latest Backup Creation Failure Warning */}
+            {backupStatus?.last_backup_failure && (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2.5">
+                <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">
+                    Latest Backup Failure ({backupStatus.last_backup_failure.stage})
+                  </div>
+                  <div className="text-[11px]">
+                    {backupStatus.last_backup_failure.reason} • Existing valid backups remain preserved.
+                  </div>
                 </div>
               </div>
             )}
@@ -1322,6 +1413,70 @@ export default function AdminTelemetryPage() {
                 <span>{storageHealth.durability_note}</span>
               </div>
             )}
+
+            {/* Lifecycle, Signing, Validation & Restoration Summary Bar */}
+            <div className="p-4 rounded-2xl border border-border bg-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-muted/20 border border-border/60 space-y-1">
+                <div className="text-[11px] text-muted-foreground">Signing & Backup Status</div>
+                <div className="flex items-center gap-1.5 font-mono font-semibold">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] ${
+                      backupStatus?.signing_configured === false
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                        : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    }`}
+                  >
+                    {backupStatus?.signing_configured === false ? "Disabled (Key Missing)" : "Enabled (HMAC-SHA256)"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-muted/20 border border-border/60 space-y-1">
+                <div className="text-[11px] text-muted-foreground">Backup Validation</div>
+                <div className="flex items-center gap-1.5 font-mono font-semibold">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] ${
+                      backupStatus?.last_backup_validation?.status === "failed"
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                        : backupStatus?.last_backup_validation?.status === "passed"
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {backupStatus?.last_backup_validation?.status
+                      ? `Validation: ${backupStatus.last_backup_validation.status}`
+                      : "Pending Backup"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-muted/20 border border-border/60 space-y-1">
+                <div className="text-[11px] text-muted-foreground">Latest Restoration</div>
+                <div className="flex items-center gap-1.5 font-mono font-semibold">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] ${
+                      backupStatus?.latest_restoration?.recovery_status === "restore_failed_rollback_incomplete"
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                        : backupStatus?.latest_restoration?.recovery_status === "restore_failed_rollback_succeeded"
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                        : backupStatus?.latest_restoration?.recovery_status === "restore_succeeded"
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {backupStatus?.latest_restoration?.recovery_status || "No Restores Run"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-muted/20 border border-border/60 space-y-1">
+                <div className="text-[11px] text-muted-foreground">Retention & Schedule</div>
+                <div className="font-mono text-[11px] font-semibold text-foreground">
+                  Max {backupStatus?.retention_policy?.max_retained_backups ?? 5} •{" "}
+                  {backupStatus?.scheduled_backups_enabled ? "Scheduled" : "Manual On-Demand"}
+                </div>
+              </div>
+            </div>
 
             {/* 2. Disaster Recovery Control Operations */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

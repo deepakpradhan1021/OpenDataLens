@@ -206,3 +206,61 @@ For users operating strictly in guest mode without server accounts:
 2. Click **Export All Workspaces (.json)** to generate a client-side recovery file.
 3. On another device or in a private window, click **Restore Workspaces JSON** and upload the file.
 4. All client workspaces, transformation histories, and model results are restored immediately.
+
+---
+
+### Runbook 6: Incomplete Rollback Escalation & Recovery Incident Cleanup
+
+If a transactional restoration fails and a secondary rollback error occurs (`recovery_status: "restore_failed_rollback_incomplete"`, `recovery_required: true`):
+1. **Automated Preservation:** OpenDataLens moves the pre-transaction rollback snapshot to `recovery_incidents/<incident_id>/` and refuses to auto-delete it during retention pruning or cleanup.
+2. **Admin Visibility:** `/admin` displays a **Recovery Required — Incomplete Restoration Rollback Detected** alert banner with the safe `incident_id` and `next_action`.
+3. **Operator Recovery Steps:**
+   - Check disk space and directory write permissions on `/api/admin/storage/health`.
+   - Restore clean state from the preserved snapshot (`projects/`, `shares/`) or your latest verified `.odlbkp.zip` archive.
+   - Once data consistency is confirmed, resolve and clean up the incident via the Admin UI button (**Confirm Resolved & Cleanup Snapshot**) or API:
+     ```bash
+     curl -X POST "https://opendatalens.onrender.com/api/admin/backup/recovery-incidents/inc_xxxxxxxxxxxx/resolve?cleanup_snapshot=true" \
+       -H "X-Admin-Key: $OPENDATALENS_ADMIN_KEY"
+     ```
+
+---
+
+## 6. Scheduled Backup Readiness & Retention Policy
+
+- **Retention Policy:** Retains up to **5** recent validated `.odlbkp.zip` archives. The newest valid recovery point and any archive currently locked in download/restoration (`protect_archive`) are never pruned. Failed backup creation never deletes previous valid backups.
+- **Current Schedule Mode:** `manual_on_demand` (`scheduled_backups_enabled: false`). OpenDataLens does **not** run a background scheduler daemon inside the sleeping Render Free Tier container.
+- **Zero-Cost Optional Automation (GitHub Actions):** Operators who configure `OPENDATALENS_ADMIN_KEY` and `OPENDATALENS_SECRET_KEY` (on Render) can schedule periodic snapshots at zero extra cost by adding a scheduled GitHub Actions workflow (`schedule: - cron: "0 2 * * *"`) that wakes `/api/health`, calls `POST /api/admin/backup/create`, and downloads `GET /api/admin/backup/download` as an encrypted CI artifact. Because free-tier Render sleeps after 15 minutes, automated off-host archiving is strongly recommended before upgrades or major maintenance.
+
+---
+
+## 7. Repeatable Non-Destructive Recovery Drill
+
+Run the automated 10-step isolated drill at any time without touching live data or production storage:
+
+```bash
+python scripts/recovery_drill.py
+```
+
+This creates an ephemeral temporary directory + ephemeral HMAC key, seeds synthetic projects/datasets/shares/audit/telemetry, executes backup creation -> API download -> offline validation -> simulated wipe -> full restore -> component assertions -> rollback verification, and prints a JSON report.
+
+---
+
+## 8. Production Operations Checklist
+
+- [ ] **Secret Configuration:** Generate 32+ random bytes (`python -c "import secrets; print(secrets.token_hex(32))"`) and set `OPENDATALENS_SECRET_KEY` and `OPENDATALENS_ADMIN_KEY` in Render Environment Variables (never commit to Git).
+- [ ] **Storage Configuration:** Verify `/api/admin/storage/health` durability classification (`ephemeral_container` vs `configured_unverified` vs `verified_persistent`). Only set `OPENDATALENS_VERIFIED_PERSISTENT_STORAGE=true` after an operator restart verification test.
+- [ ] **Backup Creation:** Run `POST /api/admin/backup/create` (or via Admin UI) and confirm `validated: true`.
+- [ ] **Backup Download:** Download the `.odlbkp.zip` archive off-host (`GET /api/admin/backup/download`) prior to deployments.
+- [ ] **Backup Validation:** Confirm `last_backup_validation.status == "passed"` and verify zero `last_backup_failure` warnings.
+- [ ] **Restoration & Rollback Verification:** Use `preserve_existing=true` (Merge) or `false` (Clean Replace); verify `recovery_status == "restore_succeeded"`. If `recovery_required == true`, follow Runbook 6 before clearing snapshots.
+- [ ] **Retention Verification:** Confirm up to 5 validated archives are retained without unbounded growth.
+- [ ] **Recovery Drills:** Execute `python scripts/recovery_drill.py` and `pytest tests/test_phase7_5_2_closure_and_drills.py` prior to release freezes.
+- [ ] **Deployment & Incident Verification:** Verify Vercel frontend (`200 OK`), Render `/api/health` (`200 OK`), Swagger `/docs`, and `/admin` operational panels; execute rollback via Vercel Instant Rollback / Render Rollback if live verification fails.
+
+---
+
+## 9. Hosting Alternatives, Cost & Future-Readiness Hooks
+
+- **Render Free Tier (Current):** \$0/month, ephemeral container filesystem, 512 MB RAM ceiling, sleeps after 15m inactivity. Best paired with browser-local `IndexedDB` + manual off-host `.odlbkp.zip` downloads.
+- **Render Starter + Persistent Disk (Optional Upgrade):** Paid Render Web Service + Persistent Disk (~0.25/GB/month on Starter instance plans) enables cross-restart `verified_persistent` server storage via `OPENDATALENS_STORAGE_DIR=/data`. Requires explicit operator approval to provision paid infrastructure.
+- **Future Integration Extension Points:** `StorageManager` provides the storage path & atomic I/O boundary for future S3/R2 object-storage adapters; `backend/api/main.py` already includes dormant hooks for `SENTRY_DSN` and `OTEL_EXPORTER_OTLP_ENDPOINT` if external APM is adopted later.

@@ -971,4 +971,20 @@ export const api = {
     });
     return data;
   },
+
+  resolveRecoveryIncident: async (
+    adminKey: string,
+    incidentId: string,
+    cleanupSnapshot: boolean = true
+  ): Promise<any> => {
+    const { data } = await apiClient.post(
+      `/admin/backup/recovery-incidents/${encodeURIComponent(incidentId)}/resolve`,
+      {},
+      {
+        headers: { "X-Admin-Key": adminKey },
+        params: { cleanup_snapshot: cleanupSnapshot },
+      }
+    );
+    return data;
+  },
 };

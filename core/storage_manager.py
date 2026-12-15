@@ -92,6 +92,24 @@ class StorageManager:
         return BACKUPS_DIR
 
     @staticmethod
+    def get_recovery_incidents_dir() -> str:
+        explicit = os.environ.get("OPENDATALENS_RECOVERY_DIR")
+        if explicit:
+            return explicit
+        base_env = os.environ.get("OPENDATALENS_STORAGE_DIR")
+        if base_env:
+            return os.path.join(base_env, "recovery_incidents")
+        return os.path.join(BASE_STORAGE_DIR, "recovery_incidents")
+
+    @staticmethod
+    def get_free_disk_bytes(path: str) -> Optional[int]:
+        """Returns available disk space in bytes or None if unavailable."""
+        try:
+            return shutil.disk_usage(path).free
+        except Exception:
+            return None
+
+    @staticmethod
     def is_render_environment() -> bool:
         """Detects whether the service is executing inside a Render container runtime."""
         return bool(
@@ -193,6 +211,7 @@ class StorageManager:
             self.get_projects_dir(),
             self.get_shares_dir(),
             self.get_backups_dir(),
+            self.get_recovery_incidents_dir(),
         ]:
             try:
                 os.makedirs(path, exist_ok=True)
@@ -278,15 +297,18 @@ class StorageManager:
                 status = "full"
             else:
                 status = "read_only"
-        elif free_mb <= CRITICAL_DISK_SPACE_THRESHOLD_MB and free_mb > 0:
+        elif total_mb > 0 and free_mb <= CRITICAL_DISK_SPACE_THRESHOLD_MB:
             status = "full"
-        elif free_mb <= LOW_DISK_SPACE_THRESHOLD_MB and free_mb > 0:
+        elif total_mb > 0 and free_mb <= LOW_DISK_SPACE_THRESHOLD_MB:
             status = "degraded"
         else:
             status = "healthy"
 
         classification = self.classify_storage_mount(base_dir, writable)
-        separate_overrides = self.has_separate_dir_overrides()
+        try:
+            separate_overrides = self.has_separate_dir_overrides()
+        except Exception:
+            separate_overrides = False
 
         return {
             "status": status,

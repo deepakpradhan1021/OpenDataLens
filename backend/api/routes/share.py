@@ -4,9 +4,13 @@ Enables users to publish read-only analytical dossiers and share them securely
 with Argon2id password protection, brute-force rate limits, and header/body credential transport.
 """
 
+import os
+import logging
 from typing import Optional, List
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Header, Response, status
+
+logger = logging.getLogger("OpenDataLens.Share")
 
 from core.share_store import (
     create_share_link,
@@ -54,7 +58,10 @@ def generate_share(req: CreateShareRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate share link: {str(e)}")
+        logger.error(f"Failed to generate share link: {e}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Failed to generate share link due to an internal error." if is_prod else f"Failed to generate share link: {str(e)}"
+        raise HTTPException(status_code=500, detail=msg)
 
 
 @router.get("/{token}")

@@ -4,15 +4,24 @@ Phase 7.2: Protected Monitoring Endpoints with Constant-Time Auth & IP Rate Limi
 """
 
 import os
+import tempfile
 import ipaddress
 import logging
 from typing import Dict, Any, Optional, List
 from fastapi import APIRouter, Request, HTTPException, status, Header, Query, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse, JSONResponse
 from core.telemetry import telemetry_collector
 from core.audit_logger import audit_logger, AuditEventType
 from core.storage_manager import storage_manager
-from core.backup_manager import backup_manager, BackupConfigurationError, MAX_BACKUP_ARCHIVE_BYTES
+from core.backup_manager import (
+    backup_manager,
+    BackupConfigurationError,
+    BackupCreationLimitError,
+    BackupRestoreError,
+    MAX_BACKUP_ARCHIVE_BYTES,
+    STREAM_CHUNK_SIZE,
+)
 
 logger = logging.getLogger("OpenDataLens.Admin")
 
@@ -334,6 +343,16 @@ def clear_admin_audit_logs(
 # Storage & Disaster Recovery Endpoints (Phase 7.5)
 # -------------------------------------------------------------------------
 
+def _sanitize_storage_health_for_api(health: Dict[str, Any]) -> Dict[str, Any]:
+    """Masks raw server filesystem paths before returning storage health over HTTP."""
+    sanitized = dict(health)
+    sanitized.pop("write_error", None)
+    sanitized["base_dir"] = (
+        "custom_storage_mount" if sanitized.get("configured_custom_dir") else "container_default_storage"
+    )
+    return sanitized
+
+
 @router.get("/storage/health")
 def get_admin_storage_health(
     request: Request,
@@ -346,7 +365,7 @@ def get_admin_storage_health(
     """
     key = extract_admin_key(request, x_admin_key, authorization)
     verify_admin_access(request, key)
-    return storage_manager.check_storage_health()
+    return _sanitize_storage_health_for_api(storage_manager.check_storage_health())
 
 
 @router.get("/backup/status")
@@ -363,7 +382,7 @@ def get_admin_backup_status(
     verify_admin_access(request, key)
 
     status_data = backup_manager.get_backup_status()
-    status_data["storage_health"] = storage_manager.check_storage_health()
+    status_data["storage_health"] = _sanitize_storage_health_for_api(storage_manager.check_storage_health())
     return status_data
 
 
@@ -375,7 +394,8 @@ def create_admin_backup(
     authorization: Optional[str] = Header(None, alias="Authorization"),
 ) -> Dict[str, Any]:
     """
-    Generates a full system Disaster Recovery archive (.odlbkp.zip) containing projects, shares, audit trail, and telemetry.
+    Generates a full system Disaster Recovery archive (.odlbkp.zip) with preflight limit enforcement,
+    streaming disk creation, and self-validation prior to promotion.
     Requires valid admin credentials and configured OPENDATALENS_SECRET_KEY (32+ bytes).
     """
     key = extract_admin_key(request, x_admin_key, authorization)
@@ -395,6 +415,20 @@ def create_admin_backup(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Backup creation is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes.",
         )
+    except BackupCreationLimitError as bcle:
+        msg = str(bcle)
+        code = (
+            getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413)
+            if "compressed size" in msg.lower()
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=msg)
+    except Exception as exc:
+        logger.error(f"Backup creation failed unexpectedly: {type(exc).__name__}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Backup creation failed. Existing valid backups remain untouched.",
+        )
 
 
 @router.get("/backup/download")
@@ -405,7 +439,8 @@ def download_admin_backup(
     authorization: Optional[str] = Header(None, alias="Authorization"),
 ):
     """
-    Downloads Disaster Recovery archive (.odlbkp.zip).
+    Streams a Disaster Recovery archive (.odlbkp.zip) in bounded chunks while protecting
+    the file from concurrent retention pruning.
     Requires valid admin credentials.
     """
     key = extract_admin_key(request, x_admin_key, authorization)
@@ -413,7 +448,6 @@ def download_admin_backup(
 
     backups_dir = storage_manager.get_backups_dir()
     if filename:
-        # Strict single-filename & Zip-Slip defense on requested filename
         if "/" in filename or "\\" in filename or ".." in filename or "\x00" in filename:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -438,15 +472,29 @@ def download_admin_backup(
         if not latest or not os.path.exists(latest):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="No disaster recovery backups are currently available to download. Create a backup first."
+                detail="No disaster recovery backups are currently available to download. Create a backup first.",
             )
         download_path = latest
         out_filename = os.path.basename(latest)
 
-    return FileResponse(
-        path=download_path,
+    file_size = os.path.getsize(download_path)
+
+    def iter_archive():
+        with backup_manager.protect_archive(out_filename):
+            with open(download_path, "rb") as fp:
+                while True:
+                    chunk = fp.read(STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    yield chunk
+
+    return StreamingResponse(
+        iter_archive(),
         media_type="application/zip",
-        filename=out_filename,
+        headers={
+            "Content-Disposition": f'attachment; filename="{out_filename}"',
+            "Content-Length": str(file_size),
+        },
     )
 
 
@@ -457,11 +505,11 @@ async def restore_admin_backup(
     preserve_existing: bool = Query(True, description="Whether to merge or replace existing projects"),
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     authorization: Optional[str] = Header(None, alias="Authorization"),
-) -> Dict[str, Any]:
+):
     """
     Transactionally restores system projects, shares, audit logs, and telemetry from an uploaded backup archive.
-    Performs streaming upload size caps, HMAC verification, Zip-Slip validation, and rollback protection.
-    Requires valid admin credentials.
+    Streams upload directly to bounded disk storage and executes restoration off the asyncio event loop
+    with explicit, truthful rollback outcome reporting.
     """
     key = extract_admin_key(request, x_admin_key, authorization)
     verify_admin_access(request, key)
@@ -469,38 +517,8 @@ async def restore_admin_backup(
     client_ip = get_client_ip(request)
     req_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
 
-    try:
-        # Bounded streaming upload read to protect Render 512 MB RAM budget
-        chunks: List[bytes] = []
-        total_read = 0
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            total_read += len(chunk)
-            if total_read > MAX_BACKUP_ARCHIVE_BYTES:
-                raise HTTPException(
-                    status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
-                    detail=f"Uploaded backup archive exceeds maximum allowed size of {MAX_BACKUP_ARCHIVE_BYTES // (1024*1024)} MB.",
-                )
-            chunks.append(chunk)
-
-        content = b"".join(chunks)
-        if not content:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded backup file is empty."
-            )
-
-        result = backup_manager.restore_system_backup(
-            archive_bytes=content,
-            actor=f"admin_{client_ip}",
-            preserve_existing=preserve_existing,
-        )
-        return result
-    except HTTPException:
-        raise
-    except BackupConfigurationError:
+    # Fail closed before writing upload temp file if signing key is missing/weak
+    if not backup_manager.is_signing_configured():
         audit_logger.record_event(
             event_type=AuditEventType.ADMIN_BACKUP_RESTORE,
             actor_category="admin",
@@ -510,6 +528,48 @@ async def restore_admin_backup(
             request_id=req_id,
             metadata={"reason": "signing_key_unconfigured"},
         )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backup restoration is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes.",
+        )
+
+    storage_manager.ensure_storage_directories()
+    backups_dir = storage_manager.get_backups_dir()
+    temp_upload_path: Optional[str] = None
+
+    try:
+        # Stream upload chunks directly to temp disk file with strict size ceiling (avoids duplicate 50 MB RAM copy)
+        total_read = 0
+        with tempfile.NamedTemporaryFile(dir=backups_dir, prefix=".tmp_upload_", suffix=".zip", delete=False) as tf:
+            temp_upload_path = tf.name
+            while True:
+                chunk = await file.read(STREAM_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total_read += len(chunk)
+                if total_read > MAX_BACKUP_ARCHIVE_BYTES:
+                    raise HTTPException(
+                        status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                        detail=f"Uploaded backup archive exceeds maximum allowed size of {MAX_BACKUP_ARCHIVE_BYTES // (1024*1024)} MB.",
+                    )
+                tf.write(chunk)
+
+        if total_read == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded backup file is empty.",
+            )
+
+        result = await run_in_threadpool(
+            backup_manager.restore_system_backup_file,
+            temp_upload_path,
+            f"admin_{client_ip}",
+            preserve_existing,
+        )
+        return result
+    except HTTPException:
+        raise
+    except BackupConfigurationError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Backup restoration is disabled: OPENDATALENS_SECRET_KEY must be configured with at least 32 random bytes.",
@@ -528,19 +588,65 @@ async def restore_admin_backup(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(ve),
         )
+    except BackupRestoreError as bre:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": str(bre),
+                "recovery_status": bre.recovery_status,
+                "recovery_required": bre.recovery_required,
+                "incident_id": bre.incident_id,
+                "next_action": bre.next_action,
+                "rollback_errors_count": bre.rollback_errors_count,
+            },
+        )
     except Exception as e:
-        logger.error(f"Backup restoration failed unexpectedly: {e}")
+        logger.error(f"Backup restoration failed unexpectedly: {type(e).__name__}")
         audit_logger.record_event(
             event_type=AuditEventType.ADMIN_BACKUP_RESTORE,
             actor_category="admin",
-            action="Backup restoration failed and rolled back",
+            action="Backup restoration failed safely prior to commit",
             target_resource="/api/admin/backup/restore",
             outcome="failure",
             request_id=req_id,
-            metadata={"reason": "internal_rollback"},
+            metadata={"reason": "unexpected_error"},
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Backup restoration failed safely. Any partial changes were rolled back.",
+            detail="Backup restoration failed safely. Pre-restoration state remains intact.",
         )
+    finally:
+        if temp_upload_path and os.path.exists(temp_upload_path):
+            try:
+                os.remove(temp_upload_path)
+            except Exception:
+                pass
+
+
+@router.post("/backup/recovery-incidents/{incident_id}/resolve")
+def resolve_admin_recovery_incident(
+    request: Request,
+    incident_id: str,
+    cleanup_snapshot: bool = Query(True, description="Whether to delete preserved rollback snapshot files after resolution"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, Any]:
+    """
+    Controlled administrator cleanup for unresolved incomplete-rollback incidents.
+    Requires explicit admin action; never auto-deletes unresolved recovery artifacts.
+    """
+    key = extract_admin_key(request, x_admin_key, authorization)
+    verify_admin_access(request, key)
+
+    client_ip = get_client_ip(request)
+    try:
+        return backup_manager.resolve_recovery_incident(
+            incident_id=incident_id,
+            cleanup_snapshot=cleanup_snapshot,
+            actor=f"admin_{client_ip}",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except FileNotFoundError as fnfe:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(fnfe))
 

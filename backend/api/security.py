@@ -10,10 +10,16 @@ import hashlib
 import uuid
 import re
 import time
+import secrets
 from typing import Tuple, Optional, Dict, Any
 
-# Session Secret Key configuration
-SESSION_SECRET = os.environ.get("OPENDATALENS_SECRET_KEY") or os.environ.get("SECRET_KEY") or "odl-prod-session-security-secret-key-32b-2026"
+# Session Secret Key configuration (auto-generates a cryptographically random 32-byte key on boot if unset)
+SESSION_SECRET = (
+    os.environ.get("SESSION_SECRET")
+    or os.environ.get("OPENDATALENS_SECRET_KEY")
+    or os.environ.get("SECRET_KEY")
+    or secrets.token_hex(32)
+)
 if isinstance(SESSION_SECRET, str):
     SESSION_SECRET_BYTES = SESSION_SECRET.encode("utf-8")
 else:

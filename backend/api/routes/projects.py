@@ -5,10 +5,14 @@ with strict guest-session isolation and path-traversal prevention.
 """
 
 from typing import Optional
+import os
+import logging
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, UploadFile, File, Response, Query, Header
 from fastapi.responses import StreamingResponse
 import io
+
+logger = logging.getLogger("OpenDataLens.Projects")
 
 from core.project_store import (
     list_projects,
@@ -83,7 +87,10 @@ def save_current_project(req: SaveProjectRequest):
     except ValueError as e:
         _handle_project_error(e)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save project: {str(e)}")
+        logger.error(f"Failed to save project: {e}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Failed to save project due to an internal storage error." if is_prod else f"Failed to save project: {str(e)}"
+        raise HTTPException(status_code=500, detail=msg)
 
 
 @router.get("/{project_id}")
@@ -115,7 +122,10 @@ def restore_project(project_id: str, req: LoadProjectRequest):
             raise HTTPException(status_code=404, detail=str(e))
         _handle_project_error(e)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to restore project: {str(e)}")
+        logger.error(f"Failed to restore project: {e}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Failed to restore project due to an internal error." if is_prod else f"Failed to restore project: {str(e)}"
+        raise HTTPException(status_code=500, detail=msg)
 
 
 @router.delete("/{project_id}")

@@ -129,3 +129,7 @@ If your browser workspace becomes unresponsive due to corrupted local storage:
 ### Notice: Storage Mount Status shows `ephemeral_container` or `configured_unverified`
 - **Cause:** Either `OPENDATALENS_STORAGE_DIR` is not mounted to a Render Persistent Disk, or cross-restart durability has not yet been verified via an operator restart test.
 - **Resolution:** See [docs/DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) Runbook 4 for mounting a persistent disk on Render and running a restart verification test before relying on server-side disk persistence.
+
+### Alert: "Recovery Required — Incomplete Restoration Rollback Detected" (`inc_*`)
+- **Cause:** A restoration commit failed AND a secondary filesystem/permission error prevented automated rollback from completing cleanly. OpenDataLens intentionally preserves the pre-restore recovery snapshot on disk instead of deleting it.
+- **Resolution:** Check disk capacity & permissions via `/admin` &rarr; **Disaster Recovery**, recover clean state from the preserved incident snapshot or latest valid backup archive, and then click **Confirm Resolved & Cleanup Snapshot** (Runbook 6 in [docs/DISASTER_RECOVERY.md](DISASTER_RECOVERY.md)).

@@ -209,15 +209,14 @@ Prunes the in-memory audit log buffer and logs an `admin_audit_clear` event as t
 - **Response `200 OK`:** `{"status": "cleared", "message": "Audit event buffer successfully pruned."}`
 
 ### `GET /api/admin/storage/health`
-Returns storage directory health, write canary test results, capacity metrics, stored file counts, and truthful mount durability classification.
+Returns storage directory health, write canary test results, capacity metrics, stored file counts, and truthful mount durability classification (with internal host paths masked).
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:**
 ```json
 {
   "status": "healthy",
-  "base_dir": "/app/storage",
+  "base_dir": "custom_storage_mount",
   "writable": true,
-  "write_error": null,
   "disk": {
     "total_mb": 10240.0,
     "used_mb": 2048.0,
@@ -239,7 +238,7 @@ Returns storage directory health, write canary test results, capacity metrics, s
 ```
 
 ### `GET /api/admin/backup/status`
-Returns disaster recovery archive inventory, fail-closed HMAC signing configuration status, last backup details, and storage health.
+Returns disaster recovery archive inventory, fail-closed HMAC signing configuration status, validation/failure lifecycle telemetry, unresolved recovery incidents, retention policy limits, and storage health.
 - **Headers:** `X-Admin-Key: <key>`
 - **Response `200 OK`:**
 ```json
@@ -251,18 +250,26 @@ Returns disaster recovery archive inventory, fail-closed HMAC signing configurat
     "size_mb": 0.5,
     "modified_at": "2026-11-24T09:30:00Z"
   },
-  "backups_dir": "/app/storage/backups",
   "available_backups": [ ... ],
   "signing_configured": true,
   "signing_status": "configured",
   "backup_enabled": true,
   "canonical_secret_env": "OPENDATALENS_SECRET_KEY",
+  "last_successful_backup": { ... },
+  "last_backup_validation": { "status": "passed", "timestamp": "..." },
+  "last_backup_failure": null,
+  "latest_restoration": { "recovery_status": "restore_succeeded", "recovery_required": false },
+  "unresolved_recovery_incidents": [],
+  "recovery_required": false,
+  "retention_policy": { "max_retained_backups": 5, "protects_latest_valid": true },
+  "scheduled_backups_enabled": false,
+  "schedule_mode": "manual_on_demand",
   "storage_health": { ... }
 }
 ```
 
 ### `POST /api/admin/backup/create`
-Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing projects, datasets, shares, audit trails, telemetry, and HMAC-SHA256 signed `manifest.json`. Fails closed with HTTP `503` if `OPENDATALENS_SECRET_KEY` is missing or weak (< 32 random bytes).
+Generates a full system Disaster Recovery archive (`.odlbkp.zip`) using preflight safety checks, streaming disk compression, and full self-validation prior to promotion. Fails closed with HTTP `503` if `OPENDATALENS_SECRET_KEY` is missing or weak (< 32 random bytes).
 - **Headers:** `X-Admin-Key: <key>`
 - **Query Parameters:** `note` *(optional, max 200 chars)*: Administrative reason or label.
 - **Response `200 OK`:**
@@ -274,6 +281,7 @@ Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing pro
   "size_bytes": 614400,
   "size_mb": 0.59,
   "created_at": "2026-11-24T09:35:00Z",
+  "validated": true,
   "counts": {
     "projects": 4,
     "shares": 2,
@@ -282,17 +290,18 @@ Generates a full system Disaster Recovery archive (`.odlbkp.zip`) containing pro
   }
 }
 ```
+- **Response `400 Bad Request` / `413 Content Too Large`:** Archive creation preflight or compressed limit violated (existing valid backups remain untouched).
 - **Response `503 Service Unavailable`:** Signing key missing or insufficient (`OPENDATALENS_SECRET_KEY`).
 
 ### `GET /api/admin/backup/download`
-Downloads the latest Disaster Recovery bundle as a `.zip` archive, or a specific archive if `filename` is provided. Rejects path traversal tokens with HTTP `400 Bad Request`.
+Streams the latest Disaster Recovery bundle (or a specific `filename`) as a `.zip` archive in 64 KB chunks while protecting it from concurrent retention pruning. Rejects path traversal tokens with HTTP `400 Bad Request`.
 - **Headers:** `X-Admin-Key: <key>`
 - **Query Parameters:** `filename` *(optional, max 200 chars)*: Specific backup filename to download.
 - **Response `200 OK`:** Binary stream (`Content-Type: application/zip`, `Content-Disposition: attachment; filename=...`).
 - **Response `400 Bad Request`:** Invalid or unsafe filename requested.
 
 ### `POST /api/admin/backup/restore`
-Transactionally restores system projects, datasets, shares, audit logs, and operational telemetry from an uploaded Disaster Recovery archive. Enforces streaming size limits (50 MB max, HTTP `413`), fail-closed HMAC signature verification, strict archive member/extension allowlists, Zip-Slip validation, checksum verification, and automatic pre-commit rollback on any failure.
+Transactionally restores system projects, datasets, shares, audit logs, and operational telemetry from an uploaded Disaster Recovery archive. Streams upload directly to disk, runs restoration off the asyncio event loop, enforces fail-closed HMAC/checksum/Zip-Slip checks, and returns explicit recovery outcomes.
 - **Headers:** `X-Admin-Key: <key>`
 - **Form Data:** `file`: `.odlbkp.zip` / `.zip` archive.
 - **Query Parameters:** `preserve_existing`: Boolean (default `true`) whether to merge (`true`) or cleanly replace (`false`) existing server state.
@@ -300,6 +309,9 @@ Transactionally restores system projects, datasets, shares, audit logs, and oper
 ```json
 {
   "status": "restored",
+  "recovery_status": "restore_succeeded",
+  "rollback_status": "not_needed",
+  "recovery_required": false,
   "backup_id": "e4f5g6h7-1111-2222-3333-444455556666",
   "created_at": "2026-11-24T09:35:00Z",
   "preserve_existing": true,
@@ -315,7 +327,14 @@ Transactionally restores system projects, datasets, shares, audit logs, and oper
 ```
 - **Response `400 Bad Request`:** Invalid ZIP, forged/untrusted HMAC signature, checksum mismatch, unexpected file, or schema validation failure.
 - **Response `413 Content Too Large`:** Archive exceeds 50 MB limit.
+- **Response `500 Internal Server Error`:** Commit failed; payload reports explicit `recovery_status` (`"restore_failed_rollback_succeeded"` or `"restore_failed_rollback_incomplete"`), `recovery_required` boolean, `incident_id`, and `next_action`.
 - **Response `503 Service Unavailable`:** Signing key missing or insufficient (`OPENDATALENS_SECRET_KEY`).
+
+### `POST /api/admin/backup/recovery-incidents/{incident_id}/resolve`
+Controlled administrator endpoint to mark an incomplete-rollback recovery incident resolved and optionally clean up preserved snapshot files.
+- **Headers:** `X-Admin-Key: <key>`
+- **Query Parameters:** `cleanup_snapshot`: Boolean (default `true`).
+- **Response `200 OK`:** `{"status": "resolved", "incident_id": "inc_...", "resolved_at": "...", "snapshot_deleted": true}`
 
 ---
 

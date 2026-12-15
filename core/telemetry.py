@@ -79,6 +79,7 @@ class TelemetryCollector:
             "ml_training_failures": 0,
             "export_failures": 0,
             "storage_failures": 0,
+            "backup_failures": 0,
         }
 
         # Active ML jobs / workloads count

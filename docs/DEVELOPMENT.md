@@ -62,7 +62,9 @@ Create a `.env` file in the repository root (or copy from `.env.example`):
 ENVIRONMENT=development
 ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 PORT=8000
-OPENDATALENS_ADMIN_KEY=dev_admin_secret_key_32_chars_long!!
+OPENDATALENS_ADMIN_KEY=your_local_dev_admin_key_32_chars_min
+# Generate 32+ random bytes locally via: python -c "import secrets; print(secrets.token_hex(32))"
+OPENDATALENS_SECRET_KEY=
 ```
 
 *Note: In `ENVIRONMENT=development`, local browser origins (`http://localhost:3000`) are automatically allowed by the CORS middleware.*
@@ -118,17 +120,17 @@ npm run dev
 
 OpenDataLens maintains automated test coverage across both Python backend and TypeScript frontend layers.
 
-### 6.1. Backend Pytest Suite (203 Tests)
+### 6.1. Backend Pytest Suite (252 Tests)
 Run from the repository root with `.venv` activated:
 ```bash
 python -m pytest -v
 ```
 Expected output:
 ```text
-============================= 203 passed in ~75s ==============================
+====================== 252 passed in ~58s =======================
 ```
 
-To run a specific test domain:
+To run a specific test domain or the repeatable isolated DR drill:
 ```bash
 # Session isolation and security
 python -m pytest tests/test_session_isolation.py -v
@@ -136,23 +138,23 @@ python -m pytest tests/test_session_isolation.py -v
 # Leak-free cross validation and scalers
 python -m pytest tests/test_cross_validation.py -v
 
-# Telemetry and process RSS memory monitoring
-python -m pytest tests/test_phase7_telemetry.py -v
+# Storage durability, backup signing, and transactional rollback
+python -m pytest tests/test_phase7_5_storage_and_recovery.py tests/test_phase7_5_2_closure_and_drills.py -v
+
+# Non-destructive 10-step isolated recovery drill
+python scripts/recovery_drill.py
 ```
 
-### 6.2. Frontend Playwright Suites
+### 6.2. Frontend Playwright Suites (62 Core Tests across 7 Suites)
 Run from the `frontend/` directory:
 ```bash
 cd frontend
 
-# Run header navigation responsive suite (22 tests across Chromium and Mobile Chrome)
-npx playwright test tests/header-navigation.spec.ts
+# Run all 7 Chromium specifications (62 tests)
+npx playwright test --project=chromium
 
-# Run offline consistency & IndexedDB persistence suite (10 tests)
-npx playwright test tests/offline-consistency.spec.ts
-
-# Run end-to-end integration suite (11 tests)
-npx playwright test tests/e2e.spec.ts
+# Run Disaster Recovery suite on Mobile Chrome (8 tests)
+npx playwright test tests/disaster-recovery.spec.ts --project=mobile-chrome
 ```
 
 ### 6.3. Static Code Analysis & Build Verification
@@ -191,9 +193,10 @@ npm run build
 
 1. **Branching:** Create feature branches off `main` (`feature/your-feature-name` or `fix/your-bug-fix`).
 2. **Quality Gates:** Before submitting a Pull Request:
-   - Ensure all 203 Pytest backend tests pass.
-   - Ensure Playwright tests pass.
+   - Ensure all 252 Pytest backend tests pass.
+   - Ensure all Playwright tests pass.
    - Ensure `npm run lint` reports 0 warnings and 0 errors.
    - Ensure `npx tsc --noEmit` and `npm run build` succeed cleanly.
-3. **Commit Messages:** Follow Conventional Commits (`feat: ...`, `fix: ...`, `docs: ...`, `test: ...`).
-4. **Security & Privacy:** Never commit credentials, private tokens, or real user datasets.
+3. **Dependency Maintenance:** Pin major versions cleanly (`backend/requirements.txt`, `frontend/package.json`), review security advisories (`pip list --outdated`, `npm audit`), and verify tests after every runtime dependency update.
+4. **Commit Messages:** Follow Conventional Commits (`feat: ...`, `fix: ...`, `docs: ...`, `test: ...`).
+5. **Security & Privacy:** Never commit credentials, private tokens, or real user datasets.

@@ -329,4 +329,80 @@ test.describe("Phase 7.5 & 7.5.1 Disaster Recovery & Storage Resilience", () => 
     });
     expect(hasOverflow).toBe(false);
   });
+
+  test("should display critical incomplete-rollback alert and support controlled resolution", async ({ page }) => {
+    let resolved = false;
+    await page.unroute("**/api/admin/backup/status");
+    await page.route("**/api/admin/backup/status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total_backups: 1,
+          signing_configured: true,
+          signing_status: "configured",
+          backup_enabled: true,
+          canonical_secret_env: "OPENDATALENS_SECRET_KEY",
+          last_backup: {
+            filename: "opendatalens_backup_20261124_093000_a1b2c3d4.odlbkp.zip",
+            size_bytes: 524288,
+            size_mb: 0.5,
+            modified_at: "2026-11-24T09:30:00Z",
+          },
+          available_backups: [],
+          unresolved_recovery_incidents: resolved
+            ? []
+            : [
+                {
+                  incident_id: "inc_aabbcc112233",
+                  recovery_status: "restore_failed_rollback_incomplete",
+                  recovery_required: true,
+                  rollback_errors_count: 1,
+                  next_action: "CRITICAL: Recover from preserved snapshot inc_aabbcc112233.",
+                  resolved: false,
+                },
+              ],
+          recovery_required: !resolved,
+          latest_restoration: resolved
+            ? { recovery_status: "restore_failed_rollback_incomplete", recovery_required: false }
+            : { recovery_status: "restore_failed_rollback_incomplete", recovery_required: true },
+          storage_health: {
+            status: "healthy",
+            writable: true,
+            disk: { total_mb: 10240.0, used_mb: 200.0, free_mb: 10040.0, percent_used: 2.0 },
+            counts: { projects: 2, shares: 1, backups: 1 },
+            mount_type: "ephemeral_container",
+            durability_verified: false,
+          },
+        }),
+      });
+    });
+
+    await page.route("**/api/admin/backup/recovery-incidents/inc_aabbcc112233/resolve*", async (route) => {
+      resolved = true;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "resolved",
+          incident_id: "inc_aabbcc112233",
+          snapshot_deleted: true,
+        }),
+      });
+    });
+
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
+
+    await expect(page.getByText(/Recovery Required — Incomplete Restoration Rollback Detected/i)).toBeVisible();
+    await expect(page.getByText(/Incident: inc_aabbcc112233/i)).toBeVisible();
+
+    page.once("dialog", (d) => d.accept());
+    await page.click('button:has-text("Confirm Resolved & Cleanup Snapshot")');
+
+    await expect(page.getByText(/Recovery incident 'inc_aabbcc112233' resolved/i)).toBeVisible();
+    await expect(page.getByText(/Recovery Required — Incomplete Restoration Rollback Detected/i)).toBeHidden();
+  });
 });

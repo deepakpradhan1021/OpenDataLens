@@ -4,8 +4,8 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-241%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-61%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-252%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-62%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
@@ -165,15 +165,20 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (241 Tests)
+### Backend Pytest Suite (252 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-====================== 241 passed, 4 warnings in 58.84s =======================
+====================== 252 passed, 4 warnings in 57.71s =======================
 ```
 
-### Frontend Playwright Suites (61 Core Tests across 7 Suites)
+### Non-Destructive Disaster Recovery Drill
+```bash
+python scripts/recovery_drill.py
+```
+
+### Frontend Playwright Suites (62 Chromium Core Tests across 7 Suites + 8 Mobile Chrome DR Tests)
 ```bash
 cd frontend
 
@@ -195,8 +200,8 @@ npx playwright test tests/live-audit.spec.ts --project=chromium
 # Administrative monitoring & audit log portal (3 tests)
 npx playwright test tests/admin-monitoring.spec.ts --project=chromium
 
-# Storage durability & disaster recovery controls (7 tests; also verified on mobile-chrome)
-npx playwright test tests/disaster-recovery.spec.ts --project=chromium
+# Storage durability, backup lifecycle & incomplete-rollback recovery controls (8 tests Chromium; 8 tests mobile-chrome)
+npx playwright test tests/disaster-recovery.spec.ts --project=chromium --project=mobile-chrome
 ```
 
 ### Static Analysis & Build Verification
@@ -221,15 +226,23 @@ OpenDataLens uses native `IndexedDB` (`OpenDataLensDB`) for client-side storage:
 
 ## 8. Technical Disclosures & Known Limitations
 
-- **Render Free-Tier Spin-Up:** The live backend on Render's free tier sleeps after 15 minutes of inactivity. Initial connection may experience a 30–50 second cold-start delay before transitioning to online status.
+- **Render Free-Tier Spin-Up & Ephemeral Disk:** The live backend on Render's free tier sleeps after 15 minutes of inactivity (30–50s cold start) and uses an ephemeral container filesystem (`ephemeral_container`) unless a Render Persistent Disk is attached and verified via restart testing. Always download signed `.odlbkp.zip` backups and client IndexedDB JSON bundles off-host.
+- **Manual On-Demand Backups:** Automated scheduled background backup workers are not enabled (`scheduled_backups_enabled: false`); backups are triggered manually by an authenticated administrator via `/admin` or CI/cron webhook.
 - **On-Demand Drift Detection:** The Data Drift engine is an on-demand audit tool for comparing static partitions or uploaded files; it is not a real-time streaming daemon.
 - **Collinear Features & Permutation Importance:** Permutation importance measures marginal drop in validation score. In datasets with highly correlated features, predictive weight may be shared between redundant columns.
 
-For troubleshooting steps and solutions, refer to [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+For troubleshooting steps, maintenance checklists, and disaster recovery runbooks, refer to [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [docs/DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md).
 
 ---
 
-## 9. License & Contributing
+## 9. Release Status & Recommended Phase 8 Roadmap
+
+- **Current Release State:** **Phase 7 COMPLETE & FROZEN** (`Phase 7.5.2` — Final Engineering Closure, Backup Reliability & Production Operations).
+- **Recommended Phase 8 Roadmap (Not Started):** Durable external object storage (S3/R2 off-host backup sync), scheduled cron/worker backup execution, optional major framework security upgrade (`Next.js 16.x`), and external error telemetry integration (e.g., Sentry) with user opt-in controls.
+
+---
+
+## 10. License & Contributing
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for details.  
 Contributions, bug reports, and suggestions are welcome! Please follow our [PR Guidelines](.github/PULL_REQUEST_TEMPLATE.md).
