@@ -42,7 +42,6 @@ import {
   ExplainabilityResponse,
   ExperimentRun,
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { ContextTip } from "@/components/context-tip";
 
 function formatScoreValue(score: number | null | undefined, metricName?: string, problemType?: string): string {
@@ -703,9 +702,6 @@ export default function ComparisonPage() {
           </div>
         )}
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

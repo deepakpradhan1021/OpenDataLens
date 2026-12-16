@@ -632,13 +632,13 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                 <div className="p-3 rounded-xl border border-border bg-muted/10 space-y-1">
                   <div className="font-semibold text-foreground">Open Source &amp; Extensible</div>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    Licensed under MIT. Built with Next.js 14, Tailwind CSS, FastAPI, Scikit-learn, and IndexedDB.
+                    Licensed under MIT. Built with Next.js 16, React 19, Tailwind CSS, FastAPI, Scikit-learn, and IndexedDB.
                   </p>
                 </div>
               </div>
 
               <div className="text-[11px] text-muted-foreground border-t border-border pt-3 flex items-center justify-between">
-                <span>Version: Phase 7.3 Release Candidate</span>
+                <span>Version: Phase 8 Product Evolution</span>
                 <a
                   href="https://github.com/deepakpradhan1021/OpenDataLens"
                   target="_blank"

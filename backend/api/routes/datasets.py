@@ -4,6 +4,7 @@ Dataset Ingestion and Exploration Routes for OpenDataLens.
 
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, status
+from fastapi.responses import JSONResponse
 import pandas as pd
 import numpy as np
 
@@ -236,10 +237,12 @@ def clear_workspace(session_id: str = Query("default")):
 
 
 @router.get("/active", response_model=DatasetPreviewResponse)
-def get_active_dataset(session_id: str = "default", limit: int = 50):
+def get_active_dataset(session_id: str = "default", limit: int = 50, allow_empty: bool = False):
     df = store.get_dataset(session_id)
     meta = store.get_metadata(session_id)
     if df is None or meta is None:
+        if allow_empty:
+            return JSONResponse({"active": False, "session_id": session_id, "records": []}, status_code=200)
         raise HTTPException(status_code=404, detail="No active dataset in session. Load or upload a dataset first.")
     return _build_preview_response(df, meta, session_id, limit=limit)
 

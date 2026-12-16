@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -21,7 +21,6 @@ import {
 import { Ring } from "@/components/loading-ui/ring";
 import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
 import { TargetCandidatesResponse, JobStatusResponse } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
@@ -128,13 +127,25 @@ export default function StudioPage() {
     init();
   }, []);
 
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
+
   const handleTaskChange = (newTask: "classification" | "regression") => {
     setProblemType(newTask);
     if (!candidates) return;
 
     const validTargets = candidates[newTask];
     if (validTargets.length > 0) {
-      setTargetCol(validTargets[0]);
+      const nextTarget = validTargets[0];
+      setTargetCol(nextTarget);
+      setFeatureCols(candidates.columns.filter((c) => c !== nextTarget));
     }
     const modelList = newTask === "classification" ? CLASSIFICATION_MODELS : REGRESSION_MODELS;
     setSelectedModels(modelList.filter((m) => m.default).map((m) => m.id));
@@ -197,6 +208,7 @@ export default function StudioPage() {
 
       setJobId(resp.job_id);
 
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       let consecutivePollErrors = 0;
       const interval = setInterval(async () => {
         try {
@@ -206,6 +218,7 @@ export default function StudioPage() {
 
           if (status.status === "completed") {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
             workspaceSync.queueAutoSave({
               model_results: {
@@ -221,11 +234,12 @@ export default function StudioPage() {
                 updated_at: new Date().toISOString(),
               },
             });
-            setTimeout(() => {
+            redirectTimerRef.current = setTimeout(() => {
               router.push("/comparison");
             }, 1000);
           } else if (status.status === "failed") {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
             setError(status.error || "Training job encountered an engine error.");
           }
@@ -234,11 +248,13 @@ export default function StudioPage() {
           // Allow transient Render network/compute hiccups before failing
           if (consecutivePollErrors >= 5) {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
             setError("Lost connection to background training worker. Please check the Leaderboard or retry.");
           }
         }
       }, 1000);
+      pollTimerRef.current = interval;
     } catch (trainErr: any) {
       setIsTraining(false);
       const cat = categorizeApiError(trainErr);
@@ -655,9 +671,6 @@ export default function StudioPage() {
           </div>
         </div>
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

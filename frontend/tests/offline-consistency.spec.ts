@@ -451,6 +451,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("5. Navigation / beforeunload guard protects unsaved or synchronizing changes", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync), null, { timeout: 7000 });
 
     // Check if beforeunload event listener or workspaceSync service is mounted
     const hasSyncService = await page.evaluate(() => {
@@ -558,6 +560,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("8. Regression: Inconsistent dataset rejected safely without permanent stuck pending-save or navigation lock", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync), null, { timeout: 7000 });
 
     const result = await page.evaluate(async () => {
       const sync = (window as any).__opendatalens_workspaceSync;
@@ -608,6 +612,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("9. Regression: Overlapping and concurrent immediate/debounced saves execute safely with final outcome", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync && (window as any).__opendatalens_localDB), null, { timeout: 7000 });
 
     const concurrencyResult = await page.evaluate(async () => {
       const sync = (window as any).__opendatalens_workspaceSync;

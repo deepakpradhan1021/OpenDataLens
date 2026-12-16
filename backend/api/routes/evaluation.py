@@ -6,6 +6,7 @@ Explainable AI (Permutation Importance & Native Model Feature Weights).
 
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import numpy as np
 
@@ -31,7 +32,7 @@ class ExplainSampleRequest(BaseModel):
 
 
 @router.get("/comparison", response_model=ModelComparisonResponse)
-def get_comparison(session_id: str = "default"):
+def get_comparison(session_id: str = "default", allow_empty: bool = False):
     session = store.get_or_create_session(session_id)
     comp_df = session.get("comparison_df")
     eval_dict = session.get("model_evaluations")
@@ -39,6 +40,17 @@ def get_comparison(session_id: str = "default"):
     problem_type = ml_meta.get("problem_type", "classification")
 
     if comp_df is None or not eval_dict:
+        if allow_empty:
+            return JSONResponse(
+                {
+                    "has_models": False,
+                    "problem_type": problem_type,
+                    "champion": None,
+                    "scoreboard": [],
+                    "available_models": [],
+                },
+                status_code=200,
+            )
         raise HTTPException(
             status_code=404,
             detail="No evaluation results found for this session. Train models in ML Studio first."

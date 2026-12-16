@@ -365,8 +365,14 @@ export const api = {
   getActiveDataset: async (sessionId?: string): Promise<DatasetPreviewResponse> => {
     const sid = sessionId || getWorkspaceId();
     const { data } = await apiClient.get("/datasets/active", {
-      params: { session_id: sid },
+      params: { session_id: sid, allow_empty: true },
     });
+    if ((data as any)?.active === false || !data?.columns) {
+      const emptyErr: any = new Error("No active dataset in session.");
+      emptyErr.isEmptyWorkspace = true;
+      emptyErr.response = { status: 404, data: { detail: "No active dataset in session." } };
+      throw emptyErr;
+    }
     return data;
   },
 
@@ -549,8 +555,14 @@ export const api = {
   getModelComparison: async (sessionId?: string): Promise<ModelComparisonResponse> => {
     const sid = sessionId || getWorkspaceId();
     const { data } = await apiClient.get("/evaluation/comparison", {
-      params: { session_id: sid },
+      params: { session_id: sid, allow_empty: true },
     });
+    if ((data as any)?.has_models === false || !data?.champion) {
+      const emptyErr: any = new Error("No evaluation results found for this session.");
+      emptyErr.isEmptyModels = true;
+      emptyErr.response = { status: 404, data: { detail: "No evaluation results found for this session." } };
+      throw emptyErr;
+    }
     return data;
   },
 

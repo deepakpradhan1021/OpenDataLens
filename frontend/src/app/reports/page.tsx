@@ -42,7 +42,6 @@ import {
   SavedProject,
   ShareInfo
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 
 export default function ReportsPage() {
   const [activeDataset, setActiveDataset] = useState<DatasetPreviewResponse | null>(null);
@@ -1044,9 +1043,6 @@ export default function ReportsPage() {
           </div>
         </div>
       )}
-
-      {/* Floating Retro Dock */}
-      <RetroDock />
     </div>
   );
 }

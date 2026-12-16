@@ -11,10 +11,10 @@ export function Footer() {
           <div className="flex items-center space-x-3">
             <span className="flex items-center space-x-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>FastAPI Engine Operational</span>
+              <span>FastAPI Analytics Engine</span>
             </span>
             <span className="text-border hidden sm:inline">•</span>
-            <span className="text-muted-foreground hidden sm:inline">Port 8000 (Local Microservice)</span>
+            <span className="text-muted-foreground hidden sm:inline">REST Microservice Architecture</span>
             <span className="text-border hidden md:inline">•</span>
             <span className="text-muted-foreground/80 hidden md:inline">Scikit-learn 1.5+ • HF Datasets • Pandas</span>
           </div>
@@ -121,7 +121,7 @@ export function Footer() {
             Specifications
           </div>
           <div className="p-3 rounded-lg bg-muted/50 border border-border text-[11px] font-mono space-y-1 text-muted-foreground">
-            <div>Framework: Next.js 14 App Router</div>
+            <div>Framework: Next.js 16 App Router</div>
             <div>Backend: Python FastAPI</div>
             <div>Engine: Scikit-learn &amp; Pandas</div>
             <div>License: MIT Open Source</div>

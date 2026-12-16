@@ -46,6 +46,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -69,6 +70,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
     if (isOpen) {
       loadData();
       setActionNotice(null);
+      setActionError(null);
       setConfirmDeleteId(null);
       setConfirmClearAll(false);
     }
@@ -109,7 +111,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setLoading(true);
       const full = await localDB.getFullWorkspace(id);
       if (!full) {
-        alert("Workspace snapshot not found in local IndexedDB.");
+        setActionError("Workspace snapshot not found in local IndexedDB.");
         return;
       }
 
@@ -138,7 +140,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
         window.location.reload();
       }, 700);
     } catch (err: any) {
-      alert(`Restoration failed: ${err.message}`);
+      setActionError(`Restoration failed: ${err.message || String(err)}`);
     } finally {
       setLoading(false);
     }
@@ -159,7 +161,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
     try {
       await workspaceSync.exportWorkspaceJSON(id);
     } catch (e: any) {
-      alert(`Export failed: ${e.message}`);
+      setActionError(`Export failed: ${e.message || String(e)}`);
     }
   };
 
@@ -177,7 +179,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setActiveId(newId);
       if (onWorkspaceRestored) onWorkspaceRestored();
     } catch (err: any) {
-      alert(`Import error: ${err.message}`);
+      setActionError(`Import error: ${err.message || String(err)}`);
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -215,11 +217,19 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
           </button>
         </div>
 
-        {/* Action Notice */}
+        {/* Action Notice & Error */}
         {actionNotice && (
           <div className="px-5 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center justify-between">
             <span>{actionNotice}</span>
-            <button onClick={() => setActionNotice(null)} className="opacity-75 hover:opacity-100">
+            <button onClick={() => setActionNotice(null)} aria-label="Dismiss notice" className="opacity-75 hover:opacity-100">
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
+        {actionError && (
+          <div role="alert" className="px-5 py-2.5 bg-rose-500/10 border-b border-rose-500/20 text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center justify-between">
+            <span>{actionError}</span>
+            <button onClick={() => setActionError(null)} aria-label="Dismiss error" className="opacity-75 hover:opacity-100">
               <X className="size-3" />
             </button>
           </div>

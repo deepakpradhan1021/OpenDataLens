@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { api, categorizeApiError } from "@/lib/api";
 import { DriftAnalysisResponse } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { Ring } from "@/components/loading-ui/ring";
 import { ContextTip } from "@/components/context-tip";
 
@@ -336,9 +335,6 @@ export default function DriftPage() {
           </div>
         )}
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

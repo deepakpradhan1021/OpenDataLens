@@ -144,7 +144,7 @@ const WORKFLOW_STEPS = [
 ];
 
 const TECH_STACK = [
-  { name: "Next.js 14", role: "App Router & SSR", badge: "Frontend" },
+  { name: "Next.js 16", role: "App Router & Turbopack", badge: "Frontend" },
   { name: "TypeScript", role: "Type-Safe Client", badge: "Language" },
   { name: "Tailwind CSS", role: "Modern Design Tokens", badge: "Styling" },
   { name: "FastAPI", role: "Python Microservice", badge: "Backend" },
@@ -309,18 +309,33 @@ export default function HomePage() {
               ) : loadSuccess ? (
                 <div className="flex items-center space-x-2 text-emerald-600 dark:text-emerald-400 text-xs font-medium">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Mounted into session memory</span>
+                  <span>Mounted {loadedDataset?.metadata?.name || currentPreset.name} into session memory</span>
                 </div>
               ) : (
-                <div className="text-xs text-muted-foreground font-normal">Ready to mount</div>
+                <div className="text-xs text-muted-foreground font-normal">Select a preset chip to mount instantly</div>
               )}
-              <Link
-                href="/quality"
-                className="inline-flex items-center space-x-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline mt-2 transition-colors"
-              >
-                <span>Run Quality Audit</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <div className="flex items-center gap-3 mt-2">
+                {!loadSuccess && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleQuickLoad(selectedDatasetId)}
+                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors disabled:opacity-60"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Mount {currentPreset.name.split(" ")[0]}</span>
+                  </button>
+                )}
+                {loadSuccess && (
+                  <Link
+                    href="/quality"
+                    className="inline-flex items-center space-x-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline transition-colors"
+                  >
+                    <span>Run Quality Audit</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+              </div>
             </div>
           </div>
 

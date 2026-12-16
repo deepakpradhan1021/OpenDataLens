@@ -57,7 +57,6 @@ import {
   PreviewCleanResponse,
   NamedCheckpointItem,
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
@@ -283,6 +282,8 @@ export default function QualityPage() {
               overview: {
                 total_rows: restored.dataset.total_rows || 0,
                 total_cols: cols.length,
+                total_cells: totalCells,
+                total_missing_cells: totalMissing,
                 missing_cells: totalMissing,
                 missing_pct: totalCells > 0 ? (totalMissing / totalCells) * 100 : 0,
                 duplicate_rows: 0,
@@ -680,7 +681,7 @@ export default function QualityPage() {
             </p>
           </div>
 
-          <div className="flex items-center space-x-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {/* Undo / Redo / History / Checkpoints Toolbar */}
             <div className="flex items-center p-1 rounded-xl bg-card border border-border shadow-sm space-x-1">
               <button
@@ -733,17 +734,17 @@ export default function QualityPage() {
               <div className="w-[1px] h-4 bg-border mx-1" />
               <button
                 onClick={() => setShowCheckpointModal(true)}
-                className="flex items-center space-x-1 px-2 py-1 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors"
+                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
                 title="Save current state as a named checkpoint"
               >
-                <BookmarkCheck className="w-3.5 h-3.5" />
+                <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Save State</span>
               </button>
             </div>
 
             <Link
               href="/studio"
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
+              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shadow-sm shadow-emerald-600/30 transition-all active:scale-95 whitespace-nowrap"
             >
               <Cpu className="w-3.5 h-3.5" />
               <span>Proceed to ML Studio</span>
@@ -924,7 +925,7 @@ export default function QualityPage() {
         {/* Offline / Cached State Notification Banner */}
         {isOfflineMode && (
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between animate-in fade-in">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <span>
                 <strong>Offline / Local Mode:</strong> Quality metrics restored from browser storage. Data cleaning mutations and AI Copilot require an active backend connection.
@@ -995,7 +996,7 @@ export default function QualityPage() {
         {/* INTERACTIVE DATA CLEANING STUDIO */}
         <div className="rounded-2xl border border-border bg-card p-6 space-y-5 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <Wand2 className="w-4 h-4" />
               </div>
@@ -1632,6 +1633,57 @@ export default function QualityPage() {
                 </div>
               )}
 
+              {previewData.sample_before && previewData.sample_after && (previewData.sample_before.length > 0 || previewData.sample_after.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] font-mono">
+                  <div className="p-2.5 rounded-lg bg-card border border-border overflow-x-auto space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-muted-foreground">Sample Before ({previewData.sample_before.length} rows)</div>
+                    <table className="w-full text-left border-collapse text-[10px]">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          {Object.keys(previewData.sample_before[0] || {}).slice(0, 5).map((k) => (
+                            <th key={k} className="py-1 pr-2 font-semibold truncate max-w-[90px]">{k}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.sample_before.slice(0, 4).map((r, ri) => (
+                          <tr key={ri} className="border-b border-border/40 last:border-0">
+                            {Object.keys(previewData.sample_before![0] || {}).slice(0, 5).map((k) => (
+                              <td key={k} className="py-1 pr-2 truncate max-w-[90px]">
+                                {r[k] === null || r[k] === undefined ? <span className="italic text-rose-500">NULL</span> : String(r[k])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-card border border-emerald-500/30 overflow-x-auto space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400">Sample After ({previewData.sample_after.length} rows)</div>
+                    <table className="w-full text-left border-collapse text-[10px]">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          {Object.keys(previewData.sample_after[0] || {}).slice(0, 5).map((k) => (
+                            <th key={k} className="py-1 pr-2 font-semibold truncate max-w-[90px]">{k}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.sample_after.slice(0, 4).map((r, ri) => (
+                          <tr key={ri} className="border-b border-border/40 last:border-0">
+                            {Object.keys(previewData.sample_after![0] || {}).slice(0, 5).map((k) => (
+                              <td key={k} className="py-1 pr-2 truncate max-w-[90px]">
+                                {r[k] === null || r[k] === undefined ? <span className="italic text-rose-500">NULL</span> : String(r[k])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-end space-x-2 pt-1">
                 <button
                   type="button"
@@ -1684,7 +1736,7 @@ export default function QualityPage() {
         {/* AI DATASET COPILOT ASSISTANT (VIOLET/INDICO IDENTITY) */}
         <div className="rounded-2xl border border-violet-500/30 dark:border-violet-500/40 bg-gradient-to-r from-violet-500/5 via-indigo-500/5 to-card p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-violet-600 to-indigo-600 text-white flex items-center justify-center font-bold shadow-sm shadow-violet-500/20">
                 <Sparkles className="w-4 h-4 text-violet-200" />
               </div>
@@ -1850,9 +1902,9 @@ export default function QualityPage() {
               <span className="text-xs font-mono text-muted-foreground">Threshold: 0% Ideal</span>
             </div>
 
-            <div className="h-64 w-full">
+            <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={missingChartData}>
+                <BarChart data={missingChartData} margin={{ top: 10, right: 16, left: 24, bottom: 48 }}>
                   <CartesianGrid strokeDasharray="2 2" stroke="currentColor" className="opacity-10" vertical={false} />
                   <XAxis
                     dataKey="name"
@@ -2010,9 +2062,6 @@ export default function QualityPage() {
           </div>
         </div>
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

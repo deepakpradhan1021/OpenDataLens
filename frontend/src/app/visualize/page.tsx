@@ -49,7 +49,6 @@ import {
 import { Ring } from "@/components/loading-ui/ring";
 import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
 import { DatasetPreviewResponse, ChartDataResponse, ChartDataInsights, ChartDataItem } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
@@ -925,7 +924,7 @@ export default function VisualizePage() {
 
         {/* Smart Recommendations Bar */}
         {presets.length > 0 && (
-          <div className="flex items-center space-x-2 overflow-x-auto pb-1 text-xs">
+          <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
             <span className="font-mono text-muted-foreground flex items-center space-x-1 shrink-0">
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
               <span>Smart Presets:</span>
@@ -1524,9 +1523,6 @@ export default function VisualizePage() {
           </div>
         </div>
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

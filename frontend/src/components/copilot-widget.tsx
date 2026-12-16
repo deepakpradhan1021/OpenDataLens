@@ -202,7 +202,7 @@ export function CopilotWidget() {
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-label="Toggle AI Analyst Copilot"
-        className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-50 p-3 sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 flex items-center space-x-2 transition-all active:scale-95 group border border-violet-400/40"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 p-3 sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 flex items-center space-x-2 transition-all active:scale-95 group border border-violet-400/40"
       >
         <Sparkles className="w-4 h-4 animate-pulse group-hover:rotate-12 transition-transform text-violet-200" />
         <span className="hidden sm:inline">AI Copilot</span>
@@ -224,20 +224,20 @@ export function CopilotWidget() {
                 <Bot className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs font-bold text-foreground truncate">
-                    AI Data Analyst Copilot
-                  </span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-mono flex items-center space-x-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-pulse" />
+                <div className="text-xs font-bold text-foreground leading-tight truncate">
+                  AI Data Analyst Copilot
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-mono inline-flex items-center space-x-1 whitespace-nowrap shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-pulse shrink-0" />
                     <span>Agent Active</span>
                   </span>
+                  {activeDatasetName && (
+                    <span className="text-[10px] text-muted-foreground truncate max-w-[160px]">
+                      • {activeDatasetName}
+                    </span>
+                  )}
                 </div>
-                {activeDatasetName && (
-                  <div className="text-[10px] text-muted-foreground truncate">
-                    Active: {activeDatasetName}
-                  </div>
-                )}
               </div>
             </div>
 

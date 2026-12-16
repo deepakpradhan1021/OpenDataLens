@@ -25,33 +25,13 @@ interface RetroFilterDrawerProps {
 const AVAILABLE_TASKS = [
   "Classification",
   "Regression",
-  "NLP",
-  "Computer Vision",
-  "Tabular Benchmark",
 ];
 
 const AVAILABLE_DOMAINS = [
   "Healthcare & Biology",
-  "Finance & Banking",
-  "E-Commerce & Retail",
-  "Technology & AI",
-  "Earth Science & Climate",
-];
-
-const AVAILABLE_SCALERS = [
-  "StandardScaler",
-  "RobustScaler",
-  "MinMaxScaler",
-  "No Scaler (Raw)",
-];
-
-const AVAILABLE_MODELS = [
-  "Logistic Regression",
-  "Random Forest",
-  "Gradient Boosting",
-  "Decision Tree",
-  "K-Nearest Neighbors",
-  "Support Vector Machine",
+  "Finance & Housing",
+  "Botanical & Chemistry",
+  "Maritime & Survival",
 ];
 
 export function RetroFilterDrawer({
@@ -229,76 +209,6 @@ export function RetroFilterDrawer({
                       <span>{domain}</span>
                       {isActive && <X className="w-3 h-3" />}
                     </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 4. Preprocessing & Scalers */}
-          <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
-            <button
-              onClick={() => toggleSection("scalers")}
-              className="w-full flex items-center justify-between text-left text-xs font-semibold text-foreground"
-            >
-              <span>Preprocessing Scalers</span>
-              {openSections.scalers ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
-            </button>
-
-            {openSections.scalers && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {AVAILABLE_SCALERS.map((scaler) => {
-                  const isActive = filters.scalers.some((s) => s.toLowerCase() === scaler.toLowerCase());
-                  return (
-                    <button
-                      key={scaler}
-                      onClick={() => toggleItem("scalers", scaler)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 flex items-center space-x-1.5 ${
-                        isActive
-                          ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/30 border border-emerald-500"
-                          : "bg-muted text-foreground hover:bg-muted/80 border border-border"
-                      }`}
-                    >
-                      <span>{scaler}</span>
-                      {isActive && <X className="w-3 h-3" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 5. ML Models */}
-          <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
-            <button
-              onClick={() => toggleSection("models")}
-              className="w-full flex items-center justify-between text-left text-xs font-semibold text-foreground"
-            >
-              <span>Model Architectures</span>
-              {openSections.models ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
-            </button>
-
-            {openSections.models && (
-              <div className="space-y-2 pt-1">
-                {AVAILABLE_MODELS.map((m) => {
-                  const checked = filters.models.includes(m);
-                  return (
-                    <label
-                      key={m}
-                      onClick={() => toggleItem("models", m)}
-                      className="flex items-center space-x-2.5 text-xs text-foreground cursor-pointer select-none hover:text-emerald-600"
-                    >
-                      <div
-                        className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                          checked
-                            ? "bg-emerald-600 border-emerald-500 text-white"
-                            : "bg-background border-border"
-                        }`}
-                      >
-                        {checked && <Check className="w-3 h-3" />}
-                      </div>
-                      <span>{m}</span>
-                    </label>
                   );
                 })}
               </div>
