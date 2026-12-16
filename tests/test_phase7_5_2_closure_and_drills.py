@@ -442,3 +442,55 @@ def test_15_step_end_to_end_data_integrity_lifecycle(client):
     assert get_project(proj_id, session_id=sid) is not None
     assert load_project(proj_id, session_id=sid)["rows"] == 4
     assert get_shared_report(share_token)["status"] == "active"
+
+
+def test_session_secret_never_reuses_backup_or_admin_key(monkeypatch):
+    from backend.api.security import _resolve_session_secret_config, get_session_security_status
+
+    backup_secret = "bkp_rnd_99283718293718293718293718293718"
+    admin_secret = "adm_rnd_11223344556677889900aabbccddeeff"
+
+    # When SESSION_SECRET is unset, must NOT fall back to OPENDATALENS_SECRET_KEY
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.setenv("OPENDATALENS_SECRET_KEY", backup_secret)
+    monkeypatch.setenv("OPENDATALENS_ADMIN_KEY", admin_secret)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    resolved_str, _, meta = _resolve_session_secret_config()
+    assert resolved_str != backup_secret
+    assert resolved_str != admin_secret
+    assert meta["session_secret_configured"] is False
+    assert meta["ephemeral_fallback"] is True
+    assert meta["status"] == "ephemeral_unconfigured"
+
+    # Reusing backup secret as SESSION_SECRET must flag key_reuse_violation
+    monkeypatch.setenv("SESSION_SECRET", backup_secret)
+    sep_status = get_session_security_status()
+    assert sep_status["key_separation_ok"] is False
+    assert sep_status["status"] == "key_reuse_violation"
+    assert backup_secret not in str(sep_status)
+
+
+def test_admin_backup_status_exposes_safe_session_security_metadata(monkeypatch):
+    from backend.api.main import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    monkeypatch.setenv("OPENDATALENS_ADMIN_KEY", TEST_ADMIN_KEY)
+    independent_session_key = "sess_indep_00112233445566778899aabbccddeeff"
+    monkeypatch.setenv("SESSION_SECRET", independent_session_key)
+    monkeypatch.setenv("OPENDATALENS_SECRET_KEY", TEST_BACKUP_SECRET)
+
+    res = client.get("/api/admin/backup/status", headers={"X-Admin-Key": TEST_ADMIN_KEY})
+    assert res.status_code == 200
+    body = res.json()
+    assert "session_security" in body
+    ss = body["session_security"]
+    assert ss["session_secret_configured"] is True
+    assert ss["session_secret_strong"] is True
+    assert ss["key_separation_ok"] is True
+    assert ss["ephemeral_fallback"] is False
+    assert independent_session_key not in res.text
+    assert TEST_BACKUP_SECRET not in res.text
+    assert TEST_ADMIN_KEY not in res.text

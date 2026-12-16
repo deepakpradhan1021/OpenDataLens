@@ -264,6 +264,14 @@ Returns disaster recovery archive inventory, fail-closed HMAC signing configurat
   "retention_policy": { "max_retained_backups": 5, "protects_latest_valid": true },
   "scheduled_backups_enabled": false,
   "schedule_mode": "manual_on_demand",
+  "session_security": {
+    "session_secret_configured": true,
+    "session_secret_strong": true,
+    "ephemeral_fallback": false,
+    "key_separation_ok": true,
+    "strict_mode": true,
+    "status": "configured"
+  },
   "storage_health": { ... }
 }
 ```

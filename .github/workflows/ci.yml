@@ -33,7 +33,7 @@ jobs:
           python -m pytest -v
 
   frontend-build:
-    name: Frontend Build & Typecheck (Next.js 14)
+    name: Frontend Build, Audit & Typecheck (Next.js 16)
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -49,6 +49,14 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Run Production Dependency Security Audit
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run TypeScript Typecheck
+        working-directory: frontend
+        run: npx tsc --noEmit
 
       - name: Run ESLint
         working-directory: frontend

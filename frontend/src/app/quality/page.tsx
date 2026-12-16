@@ -130,10 +130,12 @@ export default function QualityPage() {
   const [activeHistoryTab, setActiveHistoryTab] = useState<"history" | "checkpoints">("history");
 
   const checkpointsRef = useRef<NamedCheckpointItem[]>([]);
-  checkpointsRef.current = checkpoints;
-
   const historyItemsRef = useRef<HistoryItem[]>([]);
-  historyItemsRef.current = historyItems;
+
+  useEffect(() => {
+    checkpointsRef.current = checkpoints;
+    historyItemsRef.current = historyItems;
+  }, [checkpoints, historyItems]);
 
   const refreshHistory = useCallback(async () => {
     try {

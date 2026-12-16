@@ -70,6 +70,65 @@ const PALETTE = [
 type ChartType = "bar" | "line" | "area" | "scatter" | "pie" | "donut" | "histogram" | "heatmap";
 type AggregationType = "sum" | "mean" | "count" | "min" | "max";
 
+interface CustomChartTooltipProps {
+  active?: boolean;
+  payload?: any[];
+  label?: string | number;
+  xAxisCol?: string;
+  yAxisCol?: string;
+  chartType?: string;
+  aggregation?: string;
+}
+
+function CustomChartTooltip({
+  active,
+  payload,
+  label,
+  xAxisCol,
+  yAxisCol,
+  chartType,
+  aggregation = "mean",
+}: CustomChartTooltipProps) {
+  if (active && payload && payload.length) {
+    const dataPoint = payload[0].payload;
+    return (
+      <div className="rounded-xl border border-border bg-card/95 backdrop-blur-md p-3 shadow-xl text-xs space-y-1.5 font-sans min-w-[160px]">
+        <div className="font-semibold text-foreground border-b border-border/50 pb-1 truncate max-w-[220px]">
+          {dataPoint.name || label || "Observation"}
+        </div>
+        {dataPoint.x !== undefined && dataPoint.y !== undefined ? (
+          <>
+            <div className="flex justify-between gap-4 text-muted-foreground">
+              <span className="truncate">{xAxisCol}:</span>
+              <span className="font-mono font-medium text-foreground">{Number(dataPoint.x).toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between gap-4 text-muted-foreground">
+              <span className="truncate">{yAxisCol || "Metric"}:</span>
+              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{Number(dataPoint.y).toLocaleString()}</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex justify-between gap-4 text-muted-foreground">
+              <span>{chartType === "histogram" ? "Observations:" : `${aggregation.toUpperCase()} ${yAxisCol || "Count"}:`}</span>
+              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                {Number(payload[0].value).toLocaleString()}
+              </span>
+            </div>
+            {dataPoint.count !== undefined && chartType !== "histogram" && (
+              <div className="flex justify-between gap-4 text-muted-foreground text-[11px]">
+                <span>Sample Size:</span>
+                <span className="font-mono text-muted-foreground">{dataPoint.count.toLocaleString()} rows</span>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
+
 export default function VisualizePage() {
   const [dataset, setDataset] = useState<DatasetPreviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -599,48 +658,6 @@ export default function VisualizePage() {
       warning: undefined,
     };
   }, [serverChartResponse, chartType, xAxisCol, computedChartData]);
-
-  // Enhanced Interactive Chart Tooltip
-  const CustomChartTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      const dataPoint = payload[0].payload;
-      return (
-        <div className="rounded-xl border border-border bg-card/95 backdrop-blur-md p-3 shadow-xl text-xs space-y-1.5 font-sans min-w-[160px]">
-          <div className="font-semibold text-foreground border-b border-border/50 pb-1 truncate max-w-[220px]">
-            {dataPoint.name || label || "Observation"}
-          </div>
-          {dataPoint.x !== undefined && dataPoint.y !== undefined ? (
-            <>
-              <div className="flex justify-between gap-4 text-muted-foreground">
-                <span className="truncate">{xAxisCol}:</span>
-                <span className="font-mono font-medium text-foreground">{Number(dataPoint.x).toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between gap-4 text-muted-foreground">
-                <span className="truncate">{yAxisCol || "Metric"}:</span>
-                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{Number(dataPoint.y).toLocaleString()}</span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex justify-between gap-4 text-muted-foreground">
-                <span>{chartType === "histogram" ? "Observations:" : `${aggregation.toUpperCase()} ${yAxisCol || "Count"}:`}</span>
-                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                  {Number(payload[0].value).toLocaleString()}
-                </span>
-              </div>
-              {dataPoint.count !== undefined && chartType !== "histogram" && (
-                <div className="flex justify-between gap-4 text-muted-foreground text-[11px]">
-                  <span>Sample Size:</span>
-                  <span className="font-mono text-muted-foreground">{dataPoint.count.toLocaleString()} rows</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      );
-    }
-    return null;
-  };
 
   // Smart Recommendations
   const presets = useMemo(() => {
@@ -1372,7 +1389,7 @@ export default function VisualizePage() {
                         {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />}
                         <XAxis dataKey="name" stroke="#71717A" fontSize={11} interval={0} angle={-25} textAnchor="end" />
                         <YAxis stroke="#71717A" fontSize={11} domain={[0, "auto"]} />
-                        <Tooltip content={<CustomChartTooltip />} />
+                        <Tooltip content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />} />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
                         <Bar
                           dataKey="value"
@@ -1390,7 +1407,7 @@ export default function VisualizePage() {
                         {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" />}
                         <XAxis dataKey="name" stroke="#71717A" fontSize={11} angle={-25} textAnchor="end" />
                         <YAxis stroke="#71717A" fontSize={11} />
-                        <Tooltip content={<CustomChartTooltip />} />
+                        <Tooltip content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />} />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
                         <Line
                           type="monotone"
@@ -1413,7 +1430,7 @@ export default function VisualizePage() {
                         {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" />}
                         <XAxis dataKey="name" stroke="#71717A" fontSize={11} angle={-25} textAnchor="end" />
                         <YAxis stroke="#71717A" fontSize={11} />
-                        <Tooltip content={<CustomChartTooltip />} />
+                        <Tooltip content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />} />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
                         <Area
                           type="monotone"
@@ -1432,14 +1449,14 @@ export default function VisualizePage() {
                         <YAxis dataKey="y" name={yAxisCol} type="number" stroke="#71717A" fontSize={11} domain={["auto", "auto"]} />
                         <Tooltip
                           cursor={{ strokeDasharray: "3 3" }}
-                          content={<CustomChartTooltip />}
+                          content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />}
                         />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
                         <Scatter name={`${xAxisCol} vs ${yAxisCol}`} data={activeChartData} fill="#10B981" />
                       </ScatterChart>
                     ) : (
                       <PieChart>
-                        <Tooltip content={<CustomChartTooltip />} />
+                        <Tooltip content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />} />
                         {showLegend && <Legend verticalAlign="bottom" height={36} />}
                         <Pie
                           data={activeChartData}

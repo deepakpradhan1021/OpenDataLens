@@ -10,7 +10,7 @@ OpenDataLens operates as a decoupled client-server platform optimized for privac
 
 ```mermaid
 flowchart TD
-    subgraph Client["Browser Client (Next.js 14 App Router)"]
+    subgraph Client["Browser Client (Next.js 16 App Router)"]
         UI["Modern Emerald UI (Tailwind CSS)"]
         ROUTER["App Router Pages (/explorer, /quality, /visualize, etc.)"]
         IDB["OpenDataLensDB (IndexedDB v1 Storage)"]
@@ -62,7 +62,7 @@ flowchart TD
 
 ## 2. Frontend & Backend Responsibilities
 
-### Frontend (Next.js 14 App Router)
+### Frontend (Next.js 16 App Router)
 - **Zero-Registration UX:** Provides instant guest workspace initialization without credential signups.
 - **Client-Side Persistence:** Coordinates continuous autosaving of dataset metadata, preview rows, active chart configurations, cleaning history, and model diagnostics to native browser `IndexedDB`.
 - **Offline Parity:** Renders interactive data previews, statistical summaries, local charts, and project exports when disconnected from the backend.

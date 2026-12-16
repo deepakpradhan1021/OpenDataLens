@@ -405,4 +405,45 @@ test.describe("Phase 7.5 & 7.5.1 Disaster Recovery & Storage Resilience", () => 
     await expect(page.getByText(/Recovery incident 'inc_aabbcc112233' resolved/i)).toBeVisible();
     await expect(page.getByText(/Recovery Required — Incomplete Restoration Rollback Detected/i)).toBeHidden();
   });
+
+  test("should display session secret advisory when SESSION_SECRET is ephemeral or reused", async ({ page }) => {
+    await page.unroute("**/api/admin/backup/status");
+    await page.route("**/api/admin/backup/status", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total_backups: 0,
+          signing_configured: true,
+          signing_status: "configured",
+          backup_enabled: true,
+          session_security: {
+            session_secret_configured: false,
+            session_secret_strong: false,
+            ephemeral_fallback: true,
+            key_separation_ok: true,
+            status: "ephemeral_unconfigured",
+            message: "SESSION_SECRET is unset; running on temporary process-local secret.",
+          },
+          available_backups: [],
+          storage_health: {
+            status: "healthy",
+            writable: true,
+            disk: { total_mb: 10240.0, used_mb: 200.0, free_mb: 10040.0, percent_used: 2.0 },
+            counts: { projects: 0, shares: 0, backups: 0 },
+            mount_type: "ephemeral_container",
+            durability_verified: false,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/admin");
+    await page.fill('input[placeholder="Enter backend admin key..."]', "valid_dr_admin_key_2026");
+    await page.click('button:has-text("Unlock Admin Portal")');
+    await page.click('button:has-text("Disaster Recovery"), button:has-text("Recovery")');
+
+    await expect(page.getByText(/Guest Session Secret Advisory/i)).toBeVisible();
+    await expect(page.getByText(/ephemeral_unconfigured/i)).toBeVisible();
+  });
 });

@@ -4,8 +4,8 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-252%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-62%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-254%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-63%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
@@ -46,7 +46,7 @@
 
 ```mermaid
 flowchart TD
-    subgraph Frontend["Frontend — Next.js 14 App Router (Vercel)"]
+    subgraph Frontend["Frontend — Next.js 16 App Router (Vercel)"]
         UI["Emerald Responsive UI"]
         IDB["OpenDataLensDB (IndexedDB v1)"]
         SYNC["WorkspaceSync (FIFO Promise Queue)"]
@@ -165,12 +165,12 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (252 Tests)
+### Backend Pytest Suite (254 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-====================== 252 passed, 4 warnings in 57.71s =======================
+====================== 254 passed, 4 warnings in 68.99s =======================
 ```
 
 ### Non-Destructive Disaster Recovery Drill
@@ -178,7 +178,7 @@ python -m pytest -v
 python scripts/recovery_drill.py
 ```
 
-### Frontend Playwright Suites (62 Chromium Core Tests across 7 Suites + 8 Mobile Chrome DR Tests)
+### Frontend Playwright Suites (63 Chromium Core Tests across 7 Suites + 9 Mobile Chrome DR Tests)
 ```bash
 cd frontend
 
@@ -200,16 +200,18 @@ npx playwright test tests/live-audit.spec.ts --project=chromium
 # Administrative monitoring & audit log portal (3 tests)
 npx playwright test tests/admin-monitoring.spec.ts --project=chromium
 
-# Storage durability, backup lifecycle & incomplete-rollback recovery controls (8 tests Chromium; 8 tests mobile-chrome)
+# Storage durability, backup lifecycle, session key advisory & recovery controls (9 tests Chromium; 9 tests mobile-chrome)
 npx playwright test tests/disaster-recovery.spec.ts --project=chromium --project=mobile-chrome
 ```
 
-### Static Analysis & Build Verification
+### Static Analysis, Dependency Security & Build Verification
 ```bash
 cd frontend
-npm run lint          # 0 warnings, 0 errors
+npm audit --omit=dev  # 0 production vulnerabilities
+npm audit             # 0 total vulnerabilities (Next.js 16.5.2, React 19.3.1, PostCSS 8.5.35)
+npm run lint          # ESLint 9 flat config: 0 warnings, 0 errors
 npx tsc --noEmit      # 0 TypeScript type errors
-npm run build         # All 13 production routes compiled successfully
+npm run build         # All 13 production routes compiled cleanly with Next.js 16.5.2 Turbopack
 ```
 
 ---
@@ -227,7 +229,7 @@ OpenDataLens uses native `IndexedDB` (`OpenDataLensDB`) for client-side storage:
 ## 8. Technical Disclosures & Known Limitations
 
 - **Render Free-Tier Spin-Up & Ephemeral Disk:** The live backend on Render's free tier sleeps after 15 minutes of inactivity (30–50s cold start) and uses an ephemeral container filesystem (`ephemeral_container`) unless a Render Persistent Disk is attached and verified via restart testing. Always download signed `.odlbkp.zip` backups and client IndexedDB JSON bundles off-host.
-- **Manual On-Demand Backups:** Automated scheduled background backup workers are not enabled (`scheduled_backups_enabled: false`); backups are triggered manually by an authenticated administrator via `/admin` or CI/cron webhook.
+- **Manual On-Demand Backups (Opt-In Off-Site Encryption Ready):** Automated scheduled backups remain disabled by default (`scheduled_backups_enabled: false`). A zero-trust encrypted off-site workflow ([`.github/workflows/offsite-backup.yml`](.github/workflows/offsite-backup.yml)) is provided and stays inert until `ENABLE_OFFSITE_BACKUP=true` and private S3/R2 + `age` secrets are configured.
 - **On-Demand Drift Detection:** The Data Drift engine is an on-demand audit tool for comparing static partitions or uploaded files; it is not a real-time streaming daemon.
 - **Collinear Features & Permutation Importance:** Permutation importance measures marginal drop in validation score. In datasets with highly correlated features, predictive weight may be shared between redundant columns.
 
@@ -237,8 +239,8 @@ For troubleshooting steps, maintenance checklists, and disaster recovery runbook
 
 ## 9. Release Status & Recommended Phase 8 Roadmap
 
-- **Current Release State:** **Phase 7 COMPLETE & FROZEN** (`Phase 7.5.2` — Final Engineering Closure, Backup Reliability & Production Operations).
-- **Recommended Phase 8 Roadmap (Not Started):** Durable external object storage (S3/R2 off-host backup sync), scheduled cron/worker backup execution, optional major framework security upgrade (`Next.js 16.x`), and external error telemetry integration (e.g., Sentry) with user opt-in controls.
+- **Current Release State:** **Phase 7 COMPLETE & FROZEN (`1594022`) + Production Activation & Security Maintenance** (Upgraded to Next.js 16.5.2 / React 19.3.1 / PostCSS 8.5.35 with `0` `npm audit` vulnerabilities, strict independent `SESSION_SECRET` / `OPENDATALENS_SECRET_KEY` / `OPENDATALENS_ADMIN_KEY` isolation, and opt-in `age`-encrypted off-site backup readiness).
+- **Recommended Future Phase 8 Roadmap (Not Started):** Active off-host R2/S3 backup automation, external error telemetry opt-in (`SENTRY_DSN`), and managed persistent volume provisioning when moving beyond Render Free Tier.
 
 ---
 

@@ -11,27 +11,159 @@ import uuid
 import re
 import time
 import secrets
+import logging
 from typing import Tuple, Optional, Dict, Any
 
-# Session Secret Key configuration (auto-generates a cryptographically random 32-byte key on boot if unset)
-SESSION_SECRET = (
-    os.environ.get("SESSION_SECRET")
-    or os.environ.get("OPENDATALENS_SECRET_KEY")
-    or os.environ.get("SECRET_KEY")
-    or secrets.token_hex(32)
-)
-if isinstance(SESSION_SECRET, str):
-    SESSION_SECRET_BYTES = SESSION_SECRET.encode("utf-8")
-else:
-    SESSION_SECRET_BYTES = bytes(SESSION_SECRET)
+logger = logging.getLogger("OpenDataLens.Security")
 
-# Strict verification is enabled by default in production or when explicitly configured
+_KNOWN_PLACEHOLDER_SECRETS = {
+    "your_cryptographically_secure_random_session_secret_32_bytes",
+    "your_secure_admin_key_here",
+    "change-me",
+    "secret",
+    "default",
+    "odl-prod-session-security-secret-key-32b-2026",
+}
+
+
+def _is_strong_secret_value(raw_val: str) -> bool:
+    """Checks minimum 32-byte length and rejects known placeholders or low-entropy strings."""
+    if not raw_val or len(raw_val.encode("utf-8")) < 32:
+        return False
+    lowered = raw_val.strip().lower()
+    if lowered in _KNOWN_PLACEHOLDER_SECRETS:
+        return False
+    if len(set(raw_val.strip())) < 10:
+        return False
+    return True
+
+
+def _resolve_session_secret_config() -> Tuple[str, bytes, Dict[str, Any]]:
+    """
+    Resolves SESSION_SECRET strictly independently of OPENDATALENS_SECRET_KEY (backup HMAC)
+    and OPENDATALENS_ADMIN_KEY (admin auth).
+    Never silently shares or reuses the backup signing key.
+    """
+    env_mode = os.environ.get("ENVIRONMENT", "production").strip().lower()
+    is_prod = env_mode == "production"
+    strict_mode = is_prod or (
+        os.environ.get("STRICT_SESSION_VERIFICATION", "true").strip().lower() in ("true", "1", "yes")
+    )
+
+    raw_session = (os.environ.get("SESSION_SECRET") or os.environ.get("SECRET_KEY") or "").strip()
+    raw_backup_key = (os.environ.get("OPENDATALENS_SECRET_KEY") or "").strip()
+    raw_admin_key = (os.environ.get("OPENDATALENS_ADMIN_KEY") or "").strip()
+
+    key_separation_ok = True
+    if raw_session:
+        if raw_backup_key and hmac.compare_digest(raw_session.encode("utf-8"), raw_backup_key.encode("utf-8")):
+            key_separation_ok = False
+        if raw_admin_key and hmac.compare_digest(raw_session.encode("utf-8"), raw_admin_key.encode("utf-8")):
+            key_separation_ok = False
+
+    if not raw_session:
+        ephemeral = secrets.token_hex(32)
+        if is_prod:
+            logger.critical(
+                "SESSION_SECRET is not configured in production environment. "
+                "Using temporary process-local random secret: guest session tokens will be invalidated on restart. "
+                "Configure an independent 32+ byte SESSION_SECRET in hosting environment variables."
+            )
+        status_meta = {
+            "session_secret_configured": False,
+            "session_secret_strong": False,
+            "ephemeral_fallback": True,
+            "key_separation_ok": True,
+            "strict_mode": strict_mode,
+            "status": "ephemeral_unconfigured",
+            "message": "SESSION_SECRET is unset; running on temporary process-local secret (sessions reset on restart).",
+        }
+        return ephemeral, ephemeral.encode("utf-8"), status_meta
+
+    strong = _is_strong_secret_value(raw_session)
+    if not key_separation_ok:
+        logger.error(
+            "Key separation warning: SESSION_SECRET matches OPENDATALENS_SECRET_KEY or OPENDATALENS_ADMIN_KEY. "
+            "Configure an independent random secret for SESSION_SECRET."
+        )
+        status_code = "key_reuse_violation"
+        msg = "SESSION_SECRET reuses backup signing or admin key; configure an independent secret."
+    elif not strong:
+        logger.warning(
+            "SESSION_SECRET is weak or matches a placeholder value. Use >= 32 random bytes."
+        )
+        status_code = "weak_or_placeholder"
+        msg = "SESSION_SECRET does not meet minimum 32-byte entropy requirements."
+    else:
+        status_code = "configured"
+        msg = "Independent SESSION_SECRET configured and isolated from backup/admin keys."
+
+    return (
+        raw_session,
+        raw_session.encode("utf-8"),
+        {
+            "session_secret_configured": True,
+            "session_secret_strong": strong,
+            "ephemeral_fallback": False,
+            "key_separation_ok": key_separation_ok,
+            "strict_mode": strict_mode,
+            "status": status_code,
+            "message": msg,
+        },
+    )
+
+
+SESSION_SECRET, SESSION_SECRET_BYTES, _SESSION_SECURITY_META = _resolve_session_secret_config()
+
+# Keep module-level constants for existing callers/tests
 ENVIRONMENT = os.environ.get("ENVIRONMENT", "production").lower()
-DEFAULT_STRICT = (ENVIRONMENT == "production") or (os.environ.get("STRICT_SESSION_VERIFICATION", "true").lower() in ["true", "1", "yes"])
+DEFAULT_STRICT = (ENVIRONMENT == "production") or (
+    os.environ.get("STRICT_SESSION_VERIFICATION", "true").lower() in ["true", "1", "yes"]
+)
 
 # Pattern for valid raw session IDs (UUIDv4 or safe slug)
 RAW_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 TOKEN_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{8,128}$")
+
+
+def get_session_security_status() -> Dict[str, Any]:
+    """
+    Returns non-sensitive session secret configuration and key separation status.
+    Dynamically checks key separation without ever exposing raw key material.
+    """
+    raw_session = (os.environ.get("SESSION_SECRET") or os.environ.get("SECRET_KEY") or "").strip()
+    raw_backup_key = (os.environ.get("OPENDATALENS_SECRET_KEY") or "").strip()
+    raw_admin_key = (os.environ.get("OPENDATALENS_ADMIN_KEY") or "").strip()
+
+    if not raw_session:
+        return dict(_SESSION_SECURITY_META)
+
+    key_separation_ok = True
+    if raw_backup_key and hmac.compare_digest(raw_session.encode("utf-8"), raw_backup_key.encode("utf-8")):
+        key_separation_ok = False
+    if raw_admin_key and hmac.compare_digest(raw_session.encode("utf-8"), raw_admin_key.encode("utf-8")):
+        key_separation_ok = False
+
+    strong = _is_strong_secret_value(raw_session)
+    if not key_separation_ok:
+        status_code = "key_reuse_violation"
+        msg = "SESSION_SECRET reuses backup signing or admin key; configure an independent secret."
+    elif not strong:
+        status_code = "weak_or_placeholder"
+        msg = "SESSION_SECRET does not meet minimum 32-byte entropy requirements."
+    else:
+        status_code = "configured"
+        msg = "Independent SESSION_SECRET configured and isolated from backup/admin keys."
+
+    return {
+        "session_secret_configured": True,
+        "session_secret_strong": strong,
+        "ephemeral_fallback": False,
+        "key_separation_ok": key_separation_ok,
+        "strict_mode": DEFAULT_STRICT,
+        "status": status_code,
+        "message": msg,
+    }
 
 
 def is_valid_raw_session_id(session_id: Optional[str]) -> bool:

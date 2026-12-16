@@ -225,11 +225,22 @@ If a transactional restoration fails and a secondary rollback error occurs (`rec
 
 ---
 
-## 6. Scheduled Backup Readiness & Retention Policy
+## 6. Scheduled Off-Site Encrypted Backup Readiness & Retention
 
-- **Retention Policy:** Retains up to **5** recent validated `.odlbkp.zip` archives. The newest valid recovery point and any archive currently locked in download/restoration (`protect_archive`) are never pruned. Failed backup creation never deletes previous valid backups.
-- **Current Schedule Mode:** `manual_on_demand` (`scheduled_backups_enabled: false`). OpenDataLens does **not** run a background scheduler daemon inside the sleeping Render Free Tier container.
-- **Zero-Cost Optional Automation (GitHub Actions):** Operators who configure `OPENDATALENS_ADMIN_KEY` and `OPENDATALENS_SECRET_KEY` (on Render) can schedule periodic snapshots at zero extra cost by adding a scheduled GitHub Actions workflow (`schedule: - cron: "0 2 * * *"`) that wakes `/api/health`, calls `POST /api/admin/backup/create`, and downloads `GET /api/admin/backup/download` as an encrypted CI artifact. Because free-tier Render sleeps after 15 minutes, automated off-host archiving is strongly recommended before upgrades or major maintenance.
+- **Local Retention Policy:** Retains up to **5** recent validated `.odlbkp.zip` archives on backend storage. The newest valid recovery point and any archive currently locked in download/restoration (`protect_archive`) are never pruned. Failed backup creation never deletes previous valid backups.
+- **Current Schedule Mode:** `manual_on_demand` (`scheduled_backups_enabled: false`). OpenDataLens does **not** run a background scheduler daemon inside the Render container.
+- **Private Encrypted Off-Site Workflow (`.github/workflows/offsite-backup.yml`):** Ready for opt-in activation using **client-side `age` encryption** and private **S3 / Cloudflare R2** object storage (never uploaded to GitHub Repos, Releases, or Actions Artifacts).
+  - **Inert by Default:** Requires setting GitHub repository variable `ENABLE_OFFSITE_BACKUP=true` plus protected secrets (`BACKEND_BASE_URL`, `OPENDATALENS_ADMIN_KEY`, `BACKUP_AGE_PUBLIC_KEY` (`age1...`), `OFFSITE_S3_BUCKET`, `OFFSITE_S3_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY`, optional variable `OFFSITE_RETENTION_COUNT=14`).
+  - **Independent Keys Required:** Never reuse `SESSION_SECRET`, `OPENDATALENS_SECRET_KEY`, `OPENDATALENS_ADMIN_KEY`, or the `age` private identity key (`age-keygen -o backup-key.txt`). Rotating `OPENDATALENS_SECRET_KEY` invalidates verification of older `.odlbkp.zip` backups unless a transition archive is kept; back up existing data before rotating.
+  - **Restoring an Encrypted Off-Site Archive:**
+    ```bash
+    # 1. Download encrypted archive from your private R2/S3 bucket
+    aws s3 cp s3://<PRIVATE_BUCKET>/backups/<ARCHIVE>.odlbkp.zip.age ./ --endpoint-url <ENDPOINT>
+    # 2. Decrypt locally with your private age identity key
+    age -d -i backup-key.txt -o <ARCHIVE>.odlbkp.zip <ARCHIVE>.odlbkp.zip.age
+    # 3. Upload <ARCHIVE>.odlbkp.zip to /admin -> Disaster Recovery or POST /api/admin/backup/restore
+    ```
+  - **Do not activate automatic daily schedules** until at least one `workflow_dispatch` upload and isolated decryption + `restore_system_backup` verification test succeed.
 
 ---
 

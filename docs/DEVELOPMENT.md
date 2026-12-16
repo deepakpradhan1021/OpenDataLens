@@ -71,9 +71,9 @@ OPENDATALENS_SECRET_KEY=
 
 ---
 
-## 4. Frontend Environment Setup (Next.js 14)
+## 4. Frontend Environment Setup (Next.js 16)
 
-The frontend is a Next.js 14 App Router application located inside the `frontend/` directory.
+The frontend is a Next.js 16 App Router application (React 19 + ESLint 9 flat config `eslint.config.mjs`) inside the `frontend/` directory.
 
 ### 4.1. Install Frontend Dependencies
 

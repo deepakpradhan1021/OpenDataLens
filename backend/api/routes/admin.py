@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from core.telemetry import telemetry_collector
 from core.audit_logger import audit_logger, AuditEventType
 from core.storage_manager import storage_manager
+from backend.api.security import get_session_security_status
 from core.backup_manager import (
     backup_manager,
     BackupConfigurationError,
@@ -383,6 +384,7 @@ def get_admin_backup_status(
 
     status_data = backup_manager.get_backup_status()
     status_data["storage_health"] = _sanitize_storage_health_for_api(storage_manager.check_storage_health())
+    status_data["session_security"] = get_session_security_status()
     return status_data
 
 

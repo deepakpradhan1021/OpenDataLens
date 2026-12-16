@@ -231,16 +231,18 @@ export function RetroPixelWord({
   const chars = text.toUpperCase().split("");
   const charSpacing = pixelSize * 2;
 
-  // Calculate width
-  let totalWidth = 0;
-  chars.forEach((c) => {
-    const matrix = PIXEL_MAP[c] || PIXEL_MAP["E"];
-    const cols = matrix[0].length;
-    totalWidth += cols * (pixelSize + gap) + charSpacing;
-  });
+  // Pure layout calculation across characters
+  const { charOffsets, totalWidth } = chars.reduce<{ charOffsets: number[]; totalWidth: number }>(
+    (acc, c) => {
+      const matrix = PIXEL_MAP[c] || PIXEL_MAP["E"];
+      const cols = matrix[0].length;
+      acc.charOffsets.push(acc.totalWidth);
+      acc.totalWidth += cols * (pixelSize + gap) + charSpacing;
+      return acc;
+    },
+    { charOffsets: [], totalWidth: 0 }
+  );
   const totalHeight = 7 * (pixelSize + gap);
-
-  let currentX = 0;
 
   return (
     <svg
@@ -251,9 +253,7 @@ export function RetroPixelWord({
     >
       {chars.map((c, charIdx) => {
         const matrix = PIXEL_MAP[c] || PIXEL_MAP["E"];
-        const charX = currentX;
-        const cols = matrix[0].length;
-        currentX += cols * (pixelSize + gap) + charSpacing;
+        const charX = charOffsets[charIdx] || 0;
 
         return (
           <g key={charIdx} transform={`translate(${charX}, 0)`}>

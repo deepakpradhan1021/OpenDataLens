@@ -1304,6 +1304,26 @@ export default function AdminTelemetryPage() {
               </div>
             )}
 
+            {/* Session Signing Key Configuration / Separation Warning */}
+            {backupStatus?.session_security &&
+              (!backupStatus.session_security.session_secret_configured ||
+                !backupStatus.session_security.key_separation_ok ||
+                !backupStatus.session_security.session_secret_strong) && (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">
+                      Guest Session Secret Advisory ({backupStatus.session_security.status})
+                    </div>
+                    <p className="text-[11px] leading-relaxed">
+                      {backupStatus.session_security.message} Configure an independent{" "}
+                      <code className="px-1 py-0.5 rounded bg-amber-500/20 font-mono">SESSION_SECRET</code>{" "}
+                      (32+ random bytes) in backend settings.
+                    </p>
+                  </div>
+                </div>
+              )}
+
             {/* Latest Backup Creation Failure Warning */}
             {backupStatus?.last_backup_failure && (
               <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2.5">
