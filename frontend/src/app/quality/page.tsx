@@ -37,6 +37,8 @@ import {
   Check,
   RotateCcw,
   Bot,
+  Download,
+  Lightbulb,
 } from "lucide-react";
 import {
   BarChart,
@@ -79,7 +81,20 @@ export default function QualityPage() {
 
   // Interactive Cleaning Studio State
   const [activeCleanTool, setActiveCleanTool] = useState<
-    "impute" | "duplicates" | "type" | "outliers" | "sort" | "normalize" | "drop" | "filter"
+    | "impute"
+    | "duplicates"
+    | "type"
+    | "outliers"
+    | "sort"
+    | "normalize"
+    | "drop"
+    | "filter"
+    | "rename"
+    | "text"
+    | "rare"
+    | "log"
+    | "missing_flag"
+    | "date_parts"
   >("impute");
   const [cleaningLoading, setCleaningLoading] = useState(false);
   const [cleaningStatus, setCleaningStatus] = useState<string | null>(null);
@@ -115,6 +130,14 @@ export default function QualityPage() {
   const [filterCol, setFilterCol] = useState("");
   const [filterOperator, setFilterOperator] = useState("==");
   const [filterVal, setFilterVal] = useState("");
+
+  const [renameNewName, setRenameNewName] = useState("");
+  const [textCase, setTextCase] = useState<"lower" | "upper" | "title" | "none">("lower");
+  const [rareMinPct, setRareMinPct] = useState(0.05);
+  const [rareOtherLabel, setRareOtherLabel] = useState("Other");
+  const [logBase, setLogBase] = useState<"log1p" | "log10">("log1p");
+  const [datePartsSelection, setDatePartsSelection] = useState<string[]>(["year", "month", "dayofweek"]);
+  const [pipelineExporting, setPipelineExporting] = useState(false);
 
   // Dry-run preview state
   const [previewData, setPreviewData] = useState<PreviewCleanResponse | null>(null);
@@ -844,12 +867,41 @@ export default function QualityPage() {
                   <span>Named Checkpoints ({checkpoints.length}/5)</span>
                 </button>
               </div>
-              <button
-                onClick={() => setShowHistoryModal(false)}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Close
-              </button>
+              <div className="flex items-center space-x-3">
+                {activeHistoryTab === "history" && historyItems.length > 0 && (
+                  <button
+                    onClick={async () => {
+                      setPipelineExporting(true);
+                      try {
+                        const res = await api.exportCleaningPipeline();
+                        const blob = new Blob([res.script], { type: "text/x-python;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "cleaning_pipeline.py";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        setCleaningStatus("Exported reproducible Python cleaning pipeline (.py).");
+                      } catch (err: any) {
+                        setCleaningError(categorizeApiError(err).message || "Failed to export cleaning script.");
+                      } finally {
+                        setPipelineExporting(false);
+                      }
+                    }}
+                    disabled={pipelineExporting}
+                    className="px-2.5 py-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium flex items-center space-x-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {pipelineExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                    <span>Export Python (.py)</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowHistoryModal(false)}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Close
+                </button>
+              </div>
             </div>
 
             {activeHistoryTab === "history" ? (
@@ -1017,6 +1069,12 @@ export default function QualityPage() {
                 { id: "normalize", label: "Normalize" },
                 { id: "drop", label: "Drop Column" },
                 { id: "filter", label: "Filter Rows" },
+                { id: "rename", label: "Rename Col" },
+                { id: "text", label: "Text Prep" },
+                { id: "rare", label: "Group Rare" },
+                { id: "log", label: "Log Scale" },
+                { id: "missing_flag", label: "Missing Flag" },
+                { id: "date_parts", label: "Date Parts" },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -1569,6 +1627,308 @@ export default function QualityPage() {
                 </div>
               </div>
             )}
+
+            {activeCleanTool === "rename" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Rename Feature Column</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Current Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">New Column Name</label>
+                    <input
+                      type="text"
+                      value={renameNewName}
+                      onChange={(e) => setRenameNewName(e.target.value)}
+                      placeholder="e.g. customer_segment"
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("rename_column", { old_name: typeCol, new_name: renameNewName })}
+                    disabled={previewLoading || cleaningLoading || !renameNewName.trim()}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Rename</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("rename_column", { old_name: typeCol, new_name: renameNewName })}
+                    disabled={cleaningLoading || !renameNewName.trim()}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Rename
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "text" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Normalize Text Whitespace & Casing</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Target Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Case Normalization</label>
+                    <select
+                      value={textCase}
+                      onChange={(e) => setTextCase(e.target.value as any)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value="lower">lowercase (trim & collapse spaces)</option>
+                      <option value="upper">UPPERCASE (trim & collapse spaces)</option>
+                      <option value="title">Title Case (trim & collapse spaces)</option>
+                      <option value="none">Trim & collapse spaces only</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("normalize_text", { column: typeCol, case: textCase, trim_whitespace: true, collapse_spaces: true })}
+                    disabled={previewLoading || cleaningLoading}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Text Prep</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("normalize_text", { column: typeCol, case: textCase, trim_whitespace: true, collapse_spaces: true })}
+                    disabled={cleaningLoading}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Text Prep
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "rare" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Group Rare Categories into Shared Bucket</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Categorical Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Min Frequency Threshold</label>
+                    <select
+                      value={rareMinPct}
+                      onChange={(e) => setRareMinPct(Number(e.target.value))}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value={0.01}>&lt; 1% share</option>
+                      <option value={0.05}>&lt; 5% share</option>
+                      <option value={0.1}>&lt; 10% share</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Bucket Label</label>
+                    <input
+                      type="text"
+                      value={rareOtherLabel}
+                      onChange={(e) => setRareOtherLabel(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("group_rare_categories", { column: typeCol, min_freq_pct: rareMinPct, other_label: rareOtherLabel || "Other" })}
+                    disabled={previewLoading || cleaningLoading}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Grouping</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("group_rare_categories", { column: typeCol, min_freq_pct: rareMinPct, other_label: rareOtherLabel || "Other" })}
+                    disabled={cleaningLoading}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Group Rare Categories
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "log" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Logarithmic Scale Transform (Reduce Right Skew)</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Numeric Column</label>
+                    <select
+                      value={normalizeCol}
+                      onChange={(e) => setNormalizeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {numericColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Transform Function</label>
+                    <select
+                      value={logBase}
+                      onChange={(e) => setLogBase(e.target.value as any)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value="log1p">log1p(x) — allows zero (&gt;= 0)</option>
+                      <option value="log10">log10(x) — strictly positive (&gt; 0)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("log_transform", { column: normalizeCol, base: logBase })}
+                    disabled={previewLoading || cleaningLoading || !normalizeCol}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Log Scale</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("log_transform", { column: normalizeCol, base: logBase })}
+                    disabled={cleaningLoading || !normalizeCol}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Log Transform
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "missing_flag" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Add Binary Missingness Indicator Column</div>
+                <p className="text-[11px] text-muted-foreground">Preserves missingness signal before imputing nulls.</p>
+                <div className="max-w-xs">
+                  <label className="text-[11px] text-muted-foreground block mb-1">Source Column</label>
+                  <select
+                    value={imputeCol}
+                    onChange={(e) => setImputeCol(e.target.value)}
+                    className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                  >
+                    {allColumns.map((col) => (
+                      <option key={col} value={col}>{col} ({quality.missing_summary[col]?.missing_count || 0} nulls)</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("add_missing_indicator", { column: imputeCol })}
+                    disabled={previewLoading || cleaningLoading || !imputeCol}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Indicator</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("add_missing_indicator", { column: imputeCol })}
+                    disabled={cleaningLoading || !imputeCol}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Create Indicator
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "date_parts" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Extract Calendar Features from Date/Time Column</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Datetime Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Parts to Extract</label>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {["year", "month", "day", "dayofweek", "hour"].map((p) => {
+                        const checked = datePartsSelection.includes(p);
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() =>
+                              setDatePartsSelection((prev) =>
+                                prev.includes(p) ? prev.filter((item) => item !== p) : [...prev, p]
+                              )
+                            }
+                            className={`px-2 py-1 rounded text-[11px] font-mono border ${
+                              checked
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-card text-muted-foreground border-border"
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("extract_datetime_parts", { column: typeCol, parts: datePartsSelection })}
+                    disabled={previewLoading || cleaningLoading || datePartsSelection.length === 0}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Date Features</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("extract_datetime_parts", { column: typeCol, parts: datePartsSelection })}
+                    disabled={cleaningLoading || datePartsSelection.length === 0}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Extract Date Parts
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Dry-Run Before / After Preview Diff Banner */}
@@ -1816,6 +2176,52 @@ export default function QualityPage() {
             </div>
           )}
         </div>
+
+        {/* Automated Insights (Ranked & Evidence-Backed) */}
+        {(quality.automated_insights?.length ?? 0) > 0 && (
+          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm" data-testid="automated-insights-panel">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border">
+              <div className="flex items-center space-x-2">
+                <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="font-semibold text-sm text-foreground font-sans">
+                  Automated Statistical Insights ({quality.automated_insights?.length})
+                </h3>
+              </div>
+              <span className="text-xs text-muted-foreground font-mono">
+                Ranked by analytical impact • Correlation ≠ causation
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {quality.automated_insights!.map((ins) => (
+                <div key={ins.id} className="p-4 rounded-xl border border-border bg-muted/25 space-y-2 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-foreground leading-snug">{ins.finding}</span>
+                    <span className="shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 uppercase">
+                      {ins.category}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-emerald-500/5 border border-emerald-500/15 rounded-lg px-2.5 py-1.5">
+                    Evidence: {ins.evidence} ({ins.method})
+                  </div>
+                  <p className="text-muted-foreground leading-relaxed">{ins.interpretation}</p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300/90 italic">
+                    Limitation: {ins.limitation}
+                  </p>
+                  {ins.columns.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {ins.columns.map((c) => (
+                        <span key={c} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-card border border-border text-muted-foreground">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Automated Recommendations */}
         {quality.recommendations.length > 0 && (

@@ -117,6 +117,8 @@ class SessionStore:
                     "experiments": [],
                     "history": [],
                     "future": [],
+                    "action_log": [],
+                    "action_future": [],
                     "named_checkpoints": {},
                     "last_action": "Initial State",
                     "created_at": now,
@@ -140,12 +142,20 @@ class SessionStore:
             session["comparison_df"] = None
             session["history"] = []
             session["future"] = []
+            session["action_log"] = []
+            session["action_future"] = []
             session["last_action"] = f"Mounted {metadata.get('name', 'dataset')}"
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
 
-    def push_checkpoint(self, session_id: str, new_df: pd.DataFrame, action: str) -> Dict[str, Any]:
+    def push_checkpoint(
+        self,
+        session_id: str,
+        new_df: pd.DataFrame,
+        action: str,
+        action_spec: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Record the current state in the undo history stack and apply new transformed DataFrame.
         Enforces MAX_HISTORY_SNAPSHOTS cap to conserve in-memory RAM.
@@ -170,6 +180,16 @@ class SessionStore:
                     session["history"].pop(0)
 
             session["future"] = []  # Clear redo stack on new action
+            session.setdefault("action_future", []).clear()
+            log_entry = {
+                "action_type": (action_spec or {}).get("action_type", "custom"),
+                "params": dict((action_spec or {}).get("params") or {}),
+                "summary": action,
+                "timestamp": time.time(),
+            }
+            session.setdefault("action_log", []).append(log_entry)
+            if len(session["action_log"]) > 50:
+                session["action_log"].pop(0)
             session["dataset"] = new_df
             updated_meta = dict(current_meta)
             updated_meta["rows"] = int(new_df.shape[0])
@@ -214,6 +234,9 @@ class SessionStore:
 
             # Pop previous snapshot
             prev = session["history"].pop()
+            if session.get("action_log"):
+                reverted_spec = session["action_log"].pop()
+                session.setdefault("action_future", []).append(reverted_spec)
             session["dataset"] = prev["df"]
             session["metadata"] = prev["metadata"]
             session["last_action"] = f"Reverted to: {prev['action']}"
@@ -253,6 +276,9 @@ class SessionStore:
                 })
 
             nxt = session["future"].pop()
+            if session.get("action_future"):
+                restored_spec = session["action_future"].pop()
+                session.setdefault("action_log", []).append(restored_spec)
             session["dataset"] = nxt["df"]
             session["metadata"] = nxt["metadata"]
             session["last_action"] = f"Restored: {nxt['action']}"
@@ -269,6 +295,14 @@ class SessionStore:
                 "can_undo": len(session["history"]) > 0,
                 "can_redo": len(session["future"]) > 0
             }
+
+    def get_action_log(self, session_id: str) -> List[Dict[str, Any]]:
+        """Return structured cleaning operation log for reproducible script generation."""
+        with self._lock:
+            if not self.has_session(session_id):
+                return []
+            session = self.get_or_create_session(session_id)
+            return list(session.get("action_log", []))
 
     def get_history(self, session_id: str) -> Dict[str, Any]:
         """Return history timeline items and undo/redo capabilities."""

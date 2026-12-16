@@ -506,6 +506,16 @@ export const api = {
     return data;
   },
 
+  exportCleaningPipeline: async (
+    sessionId?: string
+  ): Promise<{ session_id: string; step_count: number; dataset_name: string; script: string }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.get("/quality/export-pipeline", {
+      params: { session_id: sid },
+    });
+    return data;
+  },
+
   // ML Studio
   getTargetCandidates: async (sessionId?: string): Promise<TargetCandidatesResponse> => {
     const sid = sessionId || getWorkspaceId();

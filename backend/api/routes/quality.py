@@ -2,7 +2,7 @@
 Data Quality and Diagnostics Routes for OpenDataLens.
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 import pandas as pd
 import numpy as np
@@ -11,6 +11,7 @@ from backend.api.session_store import store
 from backend.api.models import (
     QualityAnalysisResponse,
     QualityRecommendation,
+    AutomatedInsightItem,
     CleanActionRequest,
     CleanActionResponse,
     UndoRedoRequest,
@@ -25,34 +26,55 @@ from backend.api.models import (
 )
 from backend.api.routes.datasets import build_preview_response
 from core.quality_analyzer import analyze_data_quality, generate_quality_recommendations
-from core.cleaner import apply_cleaning_action, preview_cleaning_action
+from core.cleaner import apply_cleaning_action, preview_cleaning_action, generate_cleaning_pipeline_script
 
 router = APIRouter(prefix="/quality", tags=["Quality"])
 
 
+def _matrix_dict_to_grid(matrix_dict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Convert nested {col: {col2: val}} correlation dict into API grid {columns, values}."""
+    if not matrix_dict:
+        return None
+    cols = list(matrix_dict.keys())
+    if len(cols) < 2:
+        return None
+    values = []
+    for r in cols:
+        row_vals = []
+        row_map = matrix_dict.get(r, {})
+        for c in cols:
+            v = row_map.get(c)
+            if v is None or (isinstance(v, float) and (np.isnan(v) or np.isinf(v))):
+                row_vals.append(None)
+            else:
+                row_vals.append(round(float(v), 3))
+        values.append(row_vals)
+    return {"columns": cols, "values": values}
+
+
 @router.get("/analysis", response_model=QualityAnalysisResponse)
-def get_quality_analysis(session_id: str = "default"):
+def get_quality_analysis(
+    session_id: str = "default",
+    target_col: Optional[str] = Query(None, description="Optional target column for leakage/imbalance prioritization"),
+):
     df = store.get_dataset(session_id)
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset in session. Load or upload a dataset first.")
 
     analysis = store.get_quality_analysis(session_id)
-    if analysis is None:
-        analysis = analyze_data_quality(df)
-        store.set_quality_analysis(session_id, analysis)
+    if analysis is None or target_col is not None:
+        meta = store.get_metadata(session_id) or {}
+        effective_target = target_col or meta.get("suggested_target")
+        analysis = analyze_data_quality(df, target_col=effective_target)
+        if target_col is None:
+            store.set_quality_analysis(session_id, analysis)
 
     raw_recs = generate_quality_recommendations(analysis)
     recommendations = [QualityRecommendation(**r) for r in raw_recs]
+    insights = [AutomatedInsightItem(**ins) for ins in analysis.get("automated_insights", [])]
 
-    # Compute correlation matrix data
-    num_df = df.select_dtypes(include=[np.number])
-    corr_data = None
-    if num_df.shape[1] >= 2:
-        corr_matrix = num_df.corr().round(3).replace({np.nan: None})
-        corr_data = {
-            "columns": corr_matrix.columns.tolist(),
-            "values": corr_matrix.values.tolist()
-        }
+    corr_data = _matrix_dict_to_grid(analysis.get("correlation_matrix"))
+    spearman_data = _matrix_dict_to_grid(analysis.get("spearman_matrix"))
 
     return QualityAnalysisResponse(
         overview=analysis["overview"],
@@ -61,7 +83,12 @@ def get_quality_analysis(session_id: str = "default"):
         numeric_stats=analysis["statistics"]["numeric_stats"],
         categorical_stats=analysis["statistics"]["categorical_stats"],
         recommendations=recommendations,
-        correlation_matrix=corr_data
+        correlation_matrix=corr_data,
+        spearman_matrix=spearman_data,
+        outliers=analysis.get("outliers", {}),
+        high_cardinality=analysis.get("high_cardinality", {}),
+        categorical_associations=analysis.get("categorical_associations", []),
+        automated_insights=insights,
     )
 
 
@@ -124,10 +151,15 @@ def clean_dataset(req: CleanActionRequest):
 
     try:
         cleaned_df, action_msg = apply_cleaning_action(df, req.action_type, req.params)
-        cp_info = store.push_checkpoint(req.session_id, cleaned_df, action_msg)
-        analysis = analyze_data_quality(cleaned_df)
-        store.set_quality_analysis(req.session_id, analysis)
+        cp_info = store.push_checkpoint(
+            req.session_id,
+            cleaned_df,
+            action_msg,
+            action_spec={"action_type": req.action_type, "params": req.params},
+        )
         meta = store.get_metadata(req.session_id) or {}
+        analysis = analyze_data_quality(cleaned_df, target_col=meta.get("suggested_target"))
+        store.set_quality_analysis(req.session_id, analysis)
         preview = build_preview_response(cleaned_df, meta, req.session_id)
 
         return CleanActionResponse(
@@ -195,6 +227,21 @@ def redo_clean(req: UndoRedoRequest):
         can_redo=res["can_redo"],
         preview=preview
     )
+
+
+@router.get("/export-pipeline")
+def export_cleaning_pipeline(session_id: str = "default"):
+    """Export a reproducible Python (pandas/numpy) script reflecting applied cleaning actions."""
+    meta = store.get_metadata(session_id) or {}
+    dataset_name = meta.get("filename") or meta.get("name") or "dataset.csv"
+    action_log = store.get_action_log(session_id)
+    script = generate_cleaning_pipeline_script(action_log, dataset_name=dataset_name)
+    return {
+        "session_id": session_id,
+        "step_count": len(action_log),
+        "dataset_name": dataset_name,
+        "script": script,
+    }
 
 
 @router.get("/history", response_model=HistoryResponse)

@@ -135,7 +135,8 @@ ALLOWED_UPLOAD_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", "
 @router.post("/upload-file", response_model=DatasetPreviewResponse)
 async def upload_file(
     file: UploadFile = File(...),
-    session_id: str = Form("default")
+    session_id: str = Form("default"),
+    sheet_name: Optional[str] = Form(None),
 ):
     """
     Multi-format dataset ingestion endpoint supporting:
@@ -176,7 +177,7 @@ async def upload_file(
         )
 
     try:
-        df, meta = load_uploaded_file(content, filename=file.filename or "upload.csv")
+        df, meta = load_uploaded_file(content, filename=file.filename or "upload.csv", sheet_name=sheet_name)
         store.set_dataset(session_id, df, meta)
         analysis = analyze_data_quality(df)
         store.set_quality_analysis(session_id, analysis)

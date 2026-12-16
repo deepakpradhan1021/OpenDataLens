@@ -57,10 +57,25 @@ export interface QualityOverview {
   total_cols: number;
   total_cells: number;
   total_missing_cells: number;
+  missing_cells?: number;
+  constant_columns?: number;
   completeness_score: number;
+  health_score?: number;
   duplicate_rows: number;
   duplicate_pct: number;
   memory_mb: number;
+}
+
+export interface AutomatedInsightItem {
+  id: string;
+  category: string;
+  impact_score: number;
+  finding: string;
+  evidence: string;
+  columns: string[];
+  method: string;
+  interpretation: string;
+  limitation: string;
 }
 
 export interface QualityRecommendation {
@@ -112,6 +127,18 @@ export interface QualityAnalysisResponse {
     columns: string[];
     values: (number | null)[][];
   };
+  spearman_matrix?: {
+    columns: string[];
+    values: (number | null)[][];
+  };
+  categorical_associations?: Array<{
+    feature_1: string;
+    feature_2: string;
+    cramers_v: number;
+    p_value: number;
+    sample_size: number;
+  }>;
+  automated_insights?: AutomatedInsightItem[];
 }
 
 export interface NumericDistributionBin {

@@ -83,7 +83,10 @@ class QualityOverview(BaseModel):
     total_cols: int
     total_cells: int
     total_missing_cells: int
+    missing_cells: Optional[int] = None
+    constant_columns: Optional[int] = 0
     completeness_score: float
+    health_score: Optional[float] = None
     duplicate_rows: int
     duplicate_pct: float
     memory_mb: float
@@ -97,6 +100,18 @@ class QualityRecommendation(BaseModel):
     columns: List[str] = []
 
 
+class AutomatedInsightItem(BaseModel):
+    id: str
+    category: str
+    impact_score: float
+    finding: str
+    evidence: str
+    columns: List[str] = []
+    method: str
+    interpretation: str
+    limitation: str
+
+
 class QualityAnalysisResponse(BaseModel):
     overview: QualityOverview
     missing_summary: Dict[str, Any]
@@ -105,6 +120,11 @@ class QualityAnalysisResponse(BaseModel):
     categorical_stats: Dict[str, Any]
     recommendations: List[QualityRecommendation]
     correlation_matrix: Optional[Dict[str, Any]] = None
+    spearman_matrix: Optional[Dict[str, Any]] = None
+    outliers: Dict[str, Any] = {}
+    high_cardinality: Dict[str, Any] = {}
+    categorical_associations: List[Dict[str, Any]] = []
+    automated_insights: List[AutomatedInsightItem] = []
 
 
 # ML Studio Schemas
