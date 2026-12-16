@@ -45,6 +45,7 @@ class CopilotQueryResponse(BaseModel):
     model: Optional[str] = None
     suggested_followups: List[str] = []
     proposed_action: Optional[ProposedActionModel] = None
+    byok_warning: Optional[str] = None
     metadata_snapshot: Optional[Dict[str, Any]] = None
     technical_details: Optional[Dict[str, Any]] = None
 
@@ -120,6 +121,7 @@ def query_copilot(
             model=res.get("model"),
             suggested_followups=res.get("suggested_followups", []),
             proposed_action=proposed_obj,
+            byok_warning=res.get("byok_warning"),
             metadata_snapshot=res.get("metadata_snapshot"),
             technical_details=res.get("technical_details")
         )

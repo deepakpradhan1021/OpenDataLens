@@ -323,6 +323,7 @@ export interface CopilotResponse {
   model?: string | null;
   suggested_followups: string[];
   proposed_action?: CopilotProposedAction | null;
+  byok_warning?: string | null;
   metadata_snapshot?: {
     name: string;
     rows: number;
@@ -334,6 +335,7 @@ export interface CopilotResponse {
 export interface CopilotStatusResponse {
   has_openai: boolean;
   has_groq: boolean;
+  has_openrouter?: boolean;
   has_gemini: boolean;
   active_configured_count: number;
   supports_byok: boolean;

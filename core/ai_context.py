@@ -195,13 +195,27 @@ def build_dataset_context(
         overview = quality_analysis.get("overview", {})
         missing = quality_analysis.get("missing_values", {})
         outliers = quality_analysis.get("outliers", {})
+        recs = quality_analysis.get("recommendations", [])
+        insights = quality_analysis.get("automated_insights", [])
 
         context["quality_overview"] = {
             "completeness_score": overview.get("completeness_score", 100.0),
+            "health_score": overview.get("health_score"),
             "duplicate_rows": overview.get("duplicate_rows", 0),
-            "total_missing_cells": missing.get("total_missing", 0),
-            "columns_with_outliers": len([c for c, o in outliers.items() if o.get("outlier_pct", 0) > 0])
+            "total_missing_cells": missing.get("total_missing_cells", missing.get("total_missing", overview.get("total_missing_cells", 0))),
+            "columns_with_outliers": len([c for c, o in outliers.items() if o.get("outlier_pct", 0) > 0]),
+            "significant_outlier_columns": [c for c, o in outliers.items() if o.get("outlier_pct", 0) >= 3.0],
         }
+        if recs:
+            context["quality_recommendations"] = [
+                {"type": r.get("type", "info"), "title": r.get("title", ""), "action": r.get("action", "")}
+                for r in recs[:5]
+            ]
+        if insights:
+            context["automated_insights"] = [
+                {"finding": ins.get("finding", ""), "evidence": ins.get("evidence", "")}
+                for ins in insights[:4]
+            ]
     else:
         # Fallback direct quality calculations from df
         total_cells = df.shape[0] * df.shape[1]
@@ -212,7 +226,8 @@ def build_dataset_context(
             "completeness_score": comp,
             "duplicate_rows": dups,
             "total_missing_cells": missing_cells,
-            "columns_with_outliers": 0
+            "columns_with_outliers": 0,
+            "significant_outlier_columns": [],
         }
 
     # ML results summary integration
@@ -224,7 +239,7 @@ def build_dataset_context(
         context["ml_summary"] = {
             "evaluated_models_count": len(table),
             "problem_type": ml_meta.get("problem_type", "classification"),
-            "target_column": ml_meta.get("target_column", ""),
+            "target_column": ml_meta.get("target_col") or ml_meta.get("target_column", ""),
             "best_model_name": top_model.get("Model", ""),
             "best_model_metrics": {
                 k: v for k, v in top_model.items()

@@ -60,8 +60,10 @@ import {
   NamedCheckpointItem,
 } from "@/lib/types";
 import { workspaceSync } from "@/lib/workspace-sync";
+import { localDB } from "@/lib/indexeddb";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
+import { CopilotMarkdown } from "@/components/copilot-markdown";
 
 export default function QualityPage() {
   const [quality, setQuality] = useState<QualityAnalysisResponse | null>(null);
@@ -576,10 +578,12 @@ export default function QualityPage() {
     try {
       const res = await api.queryCopilot(qText);
       setCopilotResponse(res);
+      const existingHistory = (await localDB.getAnalysisHistory(getWorkspaceId()).catch(() => null))?.copilot_history || [];
       workspaceSync.queueAutoSave({
         analysis_history: {
           workspace_id: getWorkspaceId(),
           copilot_history: [
+            ...existingHistory.slice(-36),
             {
               role: "user",
               content: qText,
@@ -2170,8 +2174,13 @@ export default function QualityPage() {
                 <Bot className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                 <span>Copilot Analysis ({copilotResponse.intent})</span>
               </div>
-              <div className="whitespace-pre-line leading-relaxed text-foreground font-sans text-xs">
-                {copilotResponse.answer}
+              {copilotResponse.byok_warning && (
+                <div role="alert" className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px]">
+                  {copilotResponse.byok_warning}
+                </div>
+              )}
+              <div className="text-foreground font-sans text-xs">
+                <CopilotMarkdown content={copilotResponse.answer} />
               </div>
             </div>
           )}

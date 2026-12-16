@@ -24,14 +24,18 @@ import {
   AlertTriangle,
   Play
 } from "lucide-react";
-import { api, categorizeApiError } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
+import { workspaceSync } from "@/lib/workspace-sync";
+import { localDB } from "@/lib/indexeddb";
 import { Ring } from "@/components/loading-ui/ring";
+import { CopilotMarkdown } from "@/components/copilot-markdown";
 import { CopilotProposedAction } from "@/lib/types";
 
 interface Message {
   role: "assistant" | "user";
   content: string;
   providerUsed?: string;
+  byokWarning?: string | null;
   suggestedFollowups?: string[];
   proposedAction?: CopilotProposedAction | null;
   technicalDetails?: Record<string, any> | null;
@@ -71,6 +75,44 @@ export function CopilotWidget() {
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    localDB
+      .getAnalysisHistory(getWorkspaceId())
+      .then((hist) => {
+        if (!mounted || !hist?.copilot_history?.length) return;
+        const restored: Message[] = hist.copilot_history.slice(-30).map((item) => ({
+          role: item.role,
+          content: item.content,
+          providerUsed: item.role === "assistant" ? "local_heuristic" : undefined,
+        }));
+        if (restored.length > 0) {
+          setMessages(restored);
+        }
+      })
+      .catch(() => {
+        // Non-blocking IndexedDB restore
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const persistMessagesToLocal = (updated: Message[]) => {
+    const historyPayload = updated.slice(-40).map((m) => ({
+      role: m.role,
+      content: m.content,
+      timestamp: new Date().toISOString(),
+    }));
+    workspaceSync.queueAutoSave({
+      analysis_history: {
+        workspace_id: getWorkspaceId(),
+        copilot_history: historyPayload,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -118,11 +160,16 @@ export function CopilotWidget() {
         role: "assistant",
         content: res.answer,
         providerUsed: res.provider_used,
+        byokWarning: res.byok_warning,
         suggestedFollowups: res.suggested_followups,
         proposedAction: res.proposed_action,
         technicalDetails: res.technical_details,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => {
+        const next = [...prev, assistantMsg];
+        persistMessagesToLocal(next);
+        return next;
+      });
     } catch (err: any) {
       const cat = categorizeApiError(err);
       let errMsg = "An error occurred while contacting the AI Analyst.";
@@ -181,18 +228,24 @@ export function CopilotWidget() {
   };
 
   const handleClearHistory = () => {
-    setMessages([
-      {
-        role: "assistant",
-        content: "Conversation history cleared. How can I assist with your dataset analysis?",
-        providerUsed: "local_heuristic",
-        suggestedFollowups: [
-          "Explain this dataset in simple words",
-          "Which columns contain the most missing values?",
-          "What are the strongest relationships between variables?",
-        ],
+    const welcome: Message = {
+      role: "assistant",
+      content: "Conversation history cleared. How can I assist with your dataset analysis?",
+      providerUsed: "local_heuristic",
+      suggestedFollowups: [
+        "Explain this dataset in simple words",
+        "Which columns contain the most missing values?",
+        "What are the strongest relationships between variables?",
+      ],
+    };
+    setMessages([welcome]);
+    workspaceSync.queueAutoSave({
+      analysis_history: {
+        workspace_id: getWorkspaceId(),
+        copilot_history: [],
+        updated_at: new Date().toISOString(),
       },
-    ]);
+    });
   };
 
   return (
@@ -331,6 +384,7 @@ export function CopilotWidget() {
                   >
                     <option value="openai">OpenAI</option>
                     <option value="groq">Groq</option>
+                    <option value="openrouter">OpenRouter</option>
                     <option value="gemini">Gemini</option>
                   </select>
                 </div>
@@ -369,7 +423,21 @@ export function CopilotWidget() {
                     </div>
                   )}
 
-                  <div className="whitespace-pre-wrap">{m.content}</div>
+                  {m.byokWarning && (
+                    <div
+                      role="alert"
+                      className="mb-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] flex items-start space-x-1.5"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>{m.byokWarning} — fell back to deterministic analysis.</span>
+                    </div>
+                  )}
+
+                  {m.role === "assistant" ? (
+                    <CopilotMarkdown content={m.content} />
+                  ) : (
+                    <div className="whitespace-pre-wrap">{m.content}</div>
+                  )}
 
                   {/* Proposed Action Card */}
                   {m.proposedAction && !m.executed && (

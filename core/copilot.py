@@ -203,49 +203,25 @@ def analyze_with_local_engine(
             ]
         }
 
-    # 5. Dataset Explanation / Overview
-    if any(k in q for k in ["explain", "overview", "what is this", "describe", "simple words", "about"]):
-        if not has_data:
-            return {
-                "answer": "No dataset is currently mounted in this workspace session. You can load one of the **6 curated benchmarks** (Iris, Titanic, Housing, Wine, Breast Cancer, Diabetes) from **Dataset Explorer** or upload your own CSV, Excel, JSON, PDF, or SQL dump file.",
-                "intent": "dataset_overview",
-                "provider_used": "local_heuristic",
-                "suggested_followups": ["Load curated Iris dataset", "How to upload data?"]
-            }
-
-        desc = ctx.get("description")
-        desc_line = f"\n\n**Domain Description:** {desc}" if desc else ""
-        comp = ctx.get("quality_overview", {}).get("completeness_score", 100.0)
-        dups = ctx.get("quality_overview", {}).get("duplicate_rows", 0)
-
+    # 4b. Specific Export & Serialization Guidance (before broad ML/overview checks)
+    if any(k in q for k in ["export", "download", ".joblib", ".odl", "save project", "serialize"]):
         ans = (
-            f"### 📋 Dataset Overview: **{name}**\n\n"
-            f"**OpenDataLens** is currently hosting **{rows:,} rows** across **{cols} columns**.\n\n"
-            f"- **Feature Breakdown:** {len(num_cols)} numerical features, {len(cat_cols)} categorical/string features.\n"
-            f"- **Suggested Target:** `{target or 'Not specified'}` (configured for **{task}** tasks).\n"
-            f"- **Data Completeness:** **{comp}%** completeness with **{dups} duplicate rows**.{desc_line}\n\n"
-            f"**Key Columns:** {', '.join([f'`{c}`' for c in (num_cols[:4] + cat_cols[:3])])}"
+            "### 📦 Export & Serialization Guide\n\n"
+            "From **Reports (`/reports`)** and **Visual Analytics (`/visualize`)**, you can export:\n\n"
+            "- **Cleaned Dataset:** CSV or Excel (`.xlsx` multi-sheet workbook with quality & leaderboard tabs)\n"
+            "- **Trained ML Pipeline:** Standard Scikit-learn `.joblib` bundle + metadata\n"
+            "- **Project Bundle (`.odl`):** Portable ZIP archive containing dataset, checkpoints, and trained models\n"
+            "- **Cleaning Script:** Reproducible Python (`pandas`) script via Data Quality History\n"
+            "- **Interactive / Print Reports:** HTML dossier, PDF report, and shareable links"
         )
-
         return {
             "answer": ans,
-            "intent": "dataset_overview",
+            "intent": "export_guide",
             "provider_used": "local_heuristic",
-            "suggested_followups": [
-                "Which columns contain the most missing values?",
-                "What are the strongest relationships between variables?",
-                "What should I clean first?"
-            ],
-            "technical_details": {
-                "rows": rows,
-                "columns": cols,
-                "numeric_features": len(num_cols),
-                "categorical_features": len(cat_cols),
-                "completeness_score": comp
-            }
+            "suggested_followups": ["Open Reports page", "Prepare a professional analysis report"],
         }
 
-    # 5. Missing Values Analysis & Imputation Recommendation
+    # 5. Missing Values Analysis & Imputation Recommendation (before broad overview/about)
     if any(k in q for k in ["missing", "null", "nan", "empty", "gap", "impute"]) or re.search(r"\bna\b", q):
         if not has_data:
             return {
@@ -485,6 +461,119 @@ def analyze_with_local_engine(
             "technical_details": {"top_correlations": corrs, "target_leaks": leaks}
         }
 
+    # 8b. Specific Column Q&A (matches explicit column names when asked directly)
+    if has_data and df is not None and not any(k in q for k in ["explain this dataset", "explain my dataset", "overview", "summary", "report", "recommend suitable"]):
+        matched_col = None
+        for c_meta in sorted(columns, key=lambda c: len(c["name"]), reverse=True):
+            cname = c_meta["name"]
+            if len(cname) >= 2 and re.search(rf"(?<![\w]){re.escape(cname.lower())}(?![\w])", q):
+                matched_col = c_meta
+                break
+        if matched_col:
+            cname = matched_col["name"]
+            s = df[cname].dropna()
+            m_cnt = matched_col.get("missing_count", int(df[cname].isna().sum()))
+            m_pct = matched_col.get("missing_pct", 0.0)
+            u_cnt = matched_col.get("unique_values", int(s.nunique()))
+            proposed = None
+            if matched_col["is_numeric"] and not s.empty:
+                mean_v = round(float(s.mean()), 4)
+                med_v = round(float(s.median()), 4)
+                std_v = round(float(s.std()), 4) if len(s) > 1 else 0.0
+                min_v = round(float(s.min()), 4)
+                max_v = round(float(s.max()), 4)
+                q25, q75 = float(s.quantile(0.25)), float(s.quantile(0.75))
+                iqr = q75 - q25
+                out_cnt = int(((s < q25 - 1.5 * iqr) | (s > q75 + 1.5 * iqr)).sum()) if iqr > 0 else 0
+                ans = (
+                    f"### 🔎 Column Profile: `{cname}`\n\n"
+                    f"- **Semantic Type:** Numeric (`{matched_col['type']}`)\n"
+                    f"- **Completeness:** {len(s):,} present, **{m_cnt:,} missing** ({m_pct}%), **{u_cnt:,} unique**\n"
+                    f"- **Distribution:** Mean = `{mean_v}`, Median = `{med_v}`, Std = `{std_v}`\n"
+                    f"- **Range & Anomalies:** `[{min_v}, {max_v}]` with **{out_cnt} IQR outlier(s)**\n"
+                )
+                if m_cnt > 0:
+                    proposed = {
+                        "id": f"action_impute_{cname}",
+                        "type": "cleaning_operation",
+                        "action_type": "impute_missing",
+                        "params": {"column": cname, "strategy": "median"},
+                        "description": f"Impute {m_cnt} missing value(s) in '{cname}' with median",
+                        "requires_approval": True,
+                        "impact": f"Restores 100% completeness for '{cname}'",
+                    }
+            else:
+                vc = s.astype(str).value_counts().head(5)
+                top_str = "\n".join([f"- `{k}`: {int(v):,} rows" for k, v in vc.items()]) if not vc.empty else "- No non-null values"
+                ans = (
+                    f"### 🔎 Column Profile: `{cname}`\n\n"
+                    f"- **Semantic Type:** Categorical / Text (`{matched_col['type']}`)\n"
+                    f"- **Completeness:** {len(s):,} present, **{m_cnt:,} missing** ({m_pct}%), **{u_cnt:,} unique**\n\n"
+                    f"**Top Categories:**\n{top_str}"
+                )
+                if m_cnt > 0:
+                    proposed = {
+                        "id": f"action_impute_{cname}",
+                        "type": "cleaning_operation",
+                        "action_type": "impute_missing",
+                        "params": {"column": cname, "strategy": "mode"},
+                        "description": f"Impute {m_cnt} missing value(s) in '{cname}' with mode",
+                        "requires_approval": True,
+                        "impact": f"Restores 100% completeness for '{cname}'",
+                    }
+            return {
+                "answer": ans,
+                "intent": "column_profile",
+                "provider_used": "local_heuristic",
+                "proposed_action": proposed,
+                "suggested_followups": [
+                    f"What are the strongest relationships between variables?",
+                    "Which columns contain the most missing values?",
+                ],
+            }
+
+    # 9. Dataset Explanation / Overview
+    if any(k in q for k in ["explain", "overview", "what is this", "describe", "simple words", "about"]):
+        if not has_data:
+            return {
+                "answer": "No dataset is currently mounted in this workspace session. You can load one of the **6 curated benchmarks** (Iris, Titanic, Housing, Wine, Breast Cancer, Diabetes) from **Dataset Explorer** or upload your own CSV, Excel, JSON, PDF, or SQL dump file.",
+                "intent": "dataset_overview",
+                "provider_used": "local_heuristic",
+                "suggested_followups": ["Load curated Iris dataset", "How to upload data?"]
+            }
+
+        desc = ctx.get("description")
+        desc_line = f"\n\n**Domain Description:** {desc}" if desc else ""
+        comp = ctx.get("quality_overview", {}).get("completeness_score", 100.0)
+        dups = ctx.get("quality_overview", {}).get("duplicate_rows", 0)
+
+        ans = (
+            f"### 📋 Dataset Overview: **{name}**\n\n"
+            f"**OpenDataLens** is currently hosting **{rows:,} rows** across **{cols} columns**.\n\n"
+            f"- **Feature Breakdown:** {len(num_cols)} numerical features, {len(cat_cols)} categorical/string features.\n"
+            f"- **Suggested Target:** `{target or 'Not specified'}` (configured for **{task}** tasks).\n"
+            f"- **Data Completeness:** **{comp}%** completeness with **{dups} duplicate rows**.{desc_line}\n\n"
+            f"**Key Columns:** {', '.join([f'`{c}`' for c in (num_cols[:4] + cat_cols[:3])])}"
+        )
+
+        return {
+            "answer": ans,
+            "intent": "dataset_overview",
+            "provider_used": "local_heuristic",
+            "suggested_followups": [
+                "Which columns contain the most missing values?",
+                "What are the strongest relationships between variables?",
+                "What should I clean first?"
+            ],
+            "technical_details": {
+                "rows": rows,
+                "columns": cols,
+                "numeric_features": len(num_cols),
+                "categorical_features": len(cat_cols),
+                "completeness_score": comp
+            }
+        }
+
 
     # 10. Machine Learning Model Recommendations
     if any(k in q for k in ["recommend model", "which model", "algorithm", "predict", "classification", "regression", "ml", "train", "model"]):
@@ -572,9 +661,14 @@ def analyze_with_local_engine(
         comp = ctx.get("quality_overview", {}).get("completeness_score", 100.0)
         dups = ctx.get("quality_overview", {}).get("duplicate_rows", 0)
         corrs = ctx.get("correlations", [])
+        leaks = ctx.get("target_leakage_warnings", [])
         ml = ctx.get("ml_summary", {})
 
         top_corr_str = f"Strongest relationship is between `{corrs[0]['feature_a']}` and `{corrs[0]['feature_b']}` (r={corrs[0]['pearson_r']})." if corrs else "Numerical feature correlations are modest."
+        if leaks:
+            leak_note = f"Detected **{len(leaks)} target leakage risk(s)**: " + ", ".join([f"`{l['feature']}` (|r|={abs(l['correlation'])})" for l in leaks[:3]]) + "."
+        else:
+            leak_note = "No extreme linear target leakage pairs (|r| >= 0.95) detected."
         ml_str = f"Evaluated {ml.get('evaluated_models_count', 0)} ML models; `{ml.get('best_model_name', 'Top Model')}` ranked #1." if ml else "No models evaluated in this session."
 
         ans = (
@@ -584,7 +678,7 @@ def analyze_with_local_engine(
             f"- **Data Integrity:** {comp}% completeness, {dups} duplicate records.\n\n"
             f"**2. Statistical Insights:**\n"
             f"- {top_corr_str}\n"
-            f"- Features follow standard bounds with zero critical data leakage warnings.\n\n"
+            f"- {leak_note}\n\n"
             f"**3. Modeling Readiness:**\n"
             f"- {ml_str}\n\n"
             f"**4. Exportable Artifacts:**\n"
