@@ -230,17 +230,20 @@ If a transactional restoration fails and a secondary rollback error occurs (`rec
 - **Local Retention Policy:** Retains up to **5** recent validated `.odlbkp.zip` archives on backend storage. The newest valid recovery point and any archive currently locked in download/restoration (`protect_archive`) are never pruned. Failed backup creation never deletes previous valid backups.
 - **Current Schedule Mode:** `manual_on_demand` (`scheduled_backups_enabled: false`). OpenDataLens does **not** run a background scheduler daemon inside the Render container.
 - **Private Encrypted Off-Site Workflow (`.github/workflows/offsite-backup.yml`):** Ready for opt-in activation using **client-side `age` encryption** and private **S3 / Cloudflare R2** object storage (never uploaded to GitHub Repos, Releases, or Actions Artifacts).
-  - **Inert by Default:** Requires setting GitHub repository variable `ENABLE_OFFSITE_BACKUP=true` plus protected secrets (`BACKEND_BASE_URL`, `OPENDATALENS_ADMIN_KEY`, `BACKUP_AGE_PUBLIC_KEY` (`age1...`), `OFFSITE_S3_BUCKET`, `OFFSITE_S3_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY`, optional variable `OFFSITE_RETENTION_COUNT=14`).
-  - **Independent Keys Required:** Never reuse `SESSION_SECRET`, `OPENDATALENS_SECRET_KEY`, `OPENDATALENS_ADMIN_KEY`, or the `age` private identity key (`age-keygen -o backup-key.txt`). Rotating `OPENDATALENS_SECRET_KEY` invalidates verification of older `.odlbkp.zip` backups unless a transition archive is kept; back up existing data before rotating.
+  - **Manual Test vs. Scheduled Runs:**
+    - **Scheduled (`schedule`):** Strictly inert unless GitHub repository variable `ENABLE_OFFSITE_BACKUP=true` is explicitly set.
+    - **Manual (`workflow_dispatch`):** Can be executed manually **while `ENABLE_OFFSITE_BACKUP` remains `false`**, provided the operator enters deliberate confirmation input `confirm_offsite_backup: CONFIRM` and all required destination/signing secrets are configured.
+  - **Required Configuration:** Repository variables **`OFFSITE_S3_REGION`** (`auto` for Cloudflare R2, or the actual AWS bucket region e.g. `us-east-1` for AWS S3, applied to every AWS CLI operation via `AWS_DEFAULT_REGION`), optional `OFFSITE_RETENTION_COUNT=14`, and opt-in `ENABLE_OFFSITE_BACKUP=true` (for daily cron only); plus protected secrets `BACKEND_BASE_URL` (`https://`), `OPENDATALENS_ADMIN_KEY`, `BACKUP_AGE_PUBLIC_KEY` (`age1...`), `OFFSITE_S3_BUCKET`, optional `OFFSITE_S3_ENDPOINT` (`https://`), `OFFSITE_ACCESS_KEY_ID`, and `OFFSITE_SECRET_ACCESS_KEY`.
+  - **Runner Safety & Independent Keys:** Returns `.odlbkp.zip` filenames are strictly validated (`^opendatalens_backup_[0-9]{8}_[0-9]{6}_[a-f0-9]{8}\.odlbkp\.zip$`), AWS CLI flags/endpoints are array-quoted without shell word-splitting, uploads remain private, and runner temporary files undergo best-effort `shred`/`rm` cleanup (noting shared CI runner disks do not guarantee hardware-level secure erasure, which is why unencrypted archives never leave the runner). Never reuse `SESSION_SECRET`, `OPENDATALENS_SECRET_KEY`, `OPENDATALENS_ADMIN_KEY`, or the `age` private identity key (`age-keygen -o backup-key.txt`). Rotating `OPENDATALENS_SECRET_KEY` invalidates verification of older `.odlbkp.zip` backups unless a transition archive is kept; back up existing data before rotating.
   - **Restoring an Encrypted Off-Site Archive:**
     ```bash
     # 1. Download encrypted archive from your private R2/S3 bucket
-    aws s3 cp s3://<PRIVATE_BUCKET>/backups/<ARCHIVE>.odlbkp.zip.age ./ --endpoint-url <ENDPOINT>
+    AWS_DEFAULT_REGION="<auto-or-aws-region>" aws s3 cp s3://<PRIVATE_BUCKET>/backups/<ARCHIVE>.odlbkp.zip.age ./ --endpoint-url <ENDPOINT>
     # 2. Decrypt locally with your private age identity key
     age -d -i backup-key.txt -o <ARCHIVE>.odlbkp.zip <ARCHIVE>.odlbkp.zip.age
     # 3. Upload <ARCHIVE>.odlbkp.zip to /admin -> Disaster Recovery or POST /api/admin/backup/restore
     ```
-  - **Do not activate automatic daily schedules** until at least one `workflow_dispatch` upload and isolated decryption + `restore_system_backup` verification test succeed.
+  - **Activation Gate:** Off-site backups must NOT be treated as active (keep `ENABLE_OFFSITE_BACKUP` disabled) until at least one confirmed manual `workflow_dispatch` upload (`confirm_offsite_backup=CONFIRM`), local `age` decryption, and isolated `restore_system_backup` test succeed.
 
 ---
 

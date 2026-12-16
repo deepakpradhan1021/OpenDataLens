@@ -4,7 +4,7 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-254%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-261%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Playwright E2E](https://img.shields.io/badge/Playwright-63%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
@@ -165,12 +165,12 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (254 Tests)
+### Backend Pytest Suite (261 Tests)
 ```bash
 python -m pytest -v
 ```
 ```text
-====================== 254 passed, 4 warnings in 68.99s =======================
+====================== 261 passed, 4 warnings in 61.74s =======================
 ```
 
 ### Non-Destructive Disaster Recovery Drill
@@ -229,7 +229,7 @@ OpenDataLens uses native `IndexedDB` (`OpenDataLensDB`) for client-side storage:
 ## 8. Technical Disclosures & Known Limitations
 
 - **Render Free-Tier Spin-Up & Ephemeral Disk:** The live backend on Render's free tier sleeps after 15 minutes of inactivity (30–50s cold start) and uses an ephemeral container filesystem (`ephemeral_container`) unless a Render Persistent Disk is attached and verified via restart testing. Always download signed `.odlbkp.zip` backups and client IndexedDB JSON bundles off-host.
-- **Manual On-Demand Backups (Opt-In Off-Site Encryption Ready):** Automated scheduled backups remain disabled by default (`scheduled_backups_enabled: false`). A zero-trust encrypted off-site workflow ([`.github/workflows/offsite-backup.yml`](.github/workflows/offsite-backup.yml)) is provided and stays inert until `ENABLE_OFFSITE_BACKUP=true` and private S3/R2 + `age` secrets are configured.
+- **Manual On-Demand Backups (Opt-In Off-Site Encryption Ready):** Automated scheduled backups remain disabled by default (`scheduled_backups_enabled: false`). A zero-trust encrypted off-site workflow ([`.github/workflows/offsite-backup.yml`](.github/workflows/offsite-backup.yml)) supports confirmed manual `workflow_dispatch` runs (`CONFIRM` + `OFFSITE_S3_REGION`) while scheduled runs stay inert until `ENABLE_OFFSITE_BACKUP=true` and private S3/R2 + `age` secrets are configured.
 - **On-Demand Drift Detection:** The Data Drift engine is an on-demand audit tool for comparing static partitions or uploaded files; it is not a real-time streaming daemon.
 - **Collinear Features & Permutation Importance:** Permutation importance measures marginal drop in validation score. In datasets with highly correlated features, predictive weight may be shared between redundant columns.
 

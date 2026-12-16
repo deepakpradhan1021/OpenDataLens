@@ -3,12 +3,18 @@ name: Off-Site Encrypted Backup (Opt-In)
 on:
   workflow_dispatch:
     inputs:
+      confirm_offsite_backup:
+        description: "Type CONFIRM to create and upload an encrypted off-site backup"
+        required: true
+        type: string
+        default: ""
       note:
         description: "Optional administrative note for the off-site snapshot"
         required: false
+        type: string
         default: "offsite-manual-backup"
   schedule:
-    # Daily 03:00 UTC schedule — stays inert until vars.ENABLE_OFFSITE_BACKUP == 'true'
+    # Daily 03:00 UTC schedule — stays inert unless vars.ENABLE_OFFSITE_BACKUP == 'true'
     - cron: "0 3 * * *"
 
 permissions:
@@ -22,12 +28,18 @@ jobs:
   offsite-backup:
     name: Encrypted Off-Site Backup to Private Object Storage
     runs-on: ubuntu-latest
-    # Fail-closed gate: requires explicit operator opt-in after configuring private bucket & secrets
-    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_OFFSITE_BACKUP == 'true'
+    # Manual runs require explicit 'CONFIRM' input and can execute while scheduled backups remain disabled.
+    # Scheduled runs stay strictly disabled unless vars.ENABLE_OFFSITE_BACKUP == 'true'.
+    if: >
+      (github.event_name == 'workflow_dispatch' && inputs.confirm_offsite_backup == 'CONFIRM') ||
+      (github.event_name == 'schedule' && vars.ENABLE_OFFSITE_BACKUP == 'true')
     steps:
       - name: Verify required configuration
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CONFIRM_OFFSITE_BACKUP: ${{ inputs.confirm_offsite_backup }}
           ENABLE_OFFSITE_BACKUP: ${{ vars.ENABLE_OFFSITE_BACKUP }}
+          OFFSITE_S3_REGION: ${{ vars.OFFSITE_S3_REGION }}
           BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
           OPENDATALENS_ADMIN_KEY: ${{ secrets.OPENDATALENS_ADMIN_KEY }}
           BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
@@ -36,23 +48,62 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
         run: |
-          if [ "${ENABLE_OFFSITE_BACKUP}" != "true" ]; then
-            echo "Off-site backup is disabled (vars.ENABLE_OFFSITE_BACKUP != 'true'). Exiting safely."
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            if [ "${ENABLE_OFFSITE_BACKUP}" != "true" ]; then
+              echo "Scheduled off-site backup is disabled (vars.ENABLE_OFFSITE_BACKUP != 'true'). Exiting safely."
+              exit 1
+            fi
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${CONFIRM_OFFSITE_BACKUP}" != "CONFIRM" ]; then
+              echo "ERROR: Manual workflow_dispatch requires confirm_offsite_backup='CONFIRM'."
+              exit 1
+            fi
+            if [ "${ENABLE_OFFSITE_BACKUP}" != "true" ]; then
+              echo "Manual confirmed run authorized; scheduled backups remain disabled (ENABLE_OFFSITE_BACKUP != 'true')."
+            fi
+          else
+            echo "ERROR: Unsupported trigger event '${GITHUB_EVENT_NAME}'."
             exit 1
           fi
+
           for var_name in BACKEND_BASE_URL OPENDATALENS_ADMIN_KEY BACKUP_AGE_PUBLIC_KEY OFFSITE_S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!var_name}" ]; then
               echo "ERROR: Missing required secret: ${var_name}"
               exit 1
             fi
           done
-          if ! echo "${BACKUP_AGE_PUBLIC_KEY}" | grep -qE '^age1[0-9a-z]+$'; then
+
+          if [ -z "${OFFSITE_S3_REGION}" ]; then
+            echo "ERROR: Missing required repository variable: OFFSITE_S3_REGION (set 'auto' for Cloudflare R2 or bucket region e.g. 'us-east-1' for AWS S3)."
+            exit 1
+          fi
+          if ! [[ "${OFFSITE_S3_REGION}" =~ ^[a-z0-9-]+$ ]]; then
+            echo "ERROR: Invalid OFFSITE_S3_REGION format '${OFFSITE_S3_REGION}'."
+            exit 1
+          fi
+          if ! [[ "${BACKEND_BASE_URL}" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "ERROR: BACKEND_BASE_URL must be an https:// URL."
+            exit 1
+          fi
+          if ! [[ "${BACKUP_AGE_PUBLIC_KEY}" =~ ^age1[0-9a-z]+$ ]]; then
             echo "ERROR: BACKUP_AGE_PUBLIC_KEY must be an age public recipient string (age1...)."
             exit 1
           fi
+          if ! [[ "${OFFSITE_S3_BUCKET}" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
+            echo "ERROR: Invalid OFFSITE_S3_BUCKET name."
+            exit 1
+          fi
+          if [ -n "${OFFSITE_S3_ENDPOINT}" ] && ! [[ "${OFFSITE_S3_ENDPOINT}" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "ERROR: OFFSITE_S3_ENDPOINT must be an https:// URL when specified."
+            exit 1
+          fi
 
-      - name: Install age encryption client and AWS CLI
+      - name: Install age encryption client and verify AWS CLI
         run: |
+          if ! command -v aws >/dev/null 2>&1; then
+            echo "ERROR: aws CLI is not available on runner."
+            exit 1
+          fi
           sudo apt-get update -qq
           sudo apt-get install -y -qq age jq
 
@@ -77,12 +128,20 @@ jobs:
           BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
           OFFSITE_S3_BUCKET: ${{ secrets.OFFSITE_S3_BUCKET }}
           OFFSITE_S3_ENDPOINT: ${{ secrets.OFFSITE_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: ${{ vars.OFFSITE_S3_REGION }}
+          AWS_EC2_METADATA_DISABLED: "true"
           AWS_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
           OFFSITE_RETENTION_COUNT: ${{ vars.OFFSITE_RETENTION_COUNT }}
           BACKUP_NOTE: ${{ inputs.note || 'offsite-scheduled-backup' }}
         run: |
+          set -euo pipefail
           umask 077
+          if [ -z "${AWS_DEFAULT_REGION}" ]; then
+            echo "ERROR: AWS_DEFAULT_REGION is unset."
+            exit 1
+          fi
+
           WORKDIR=$(mktemp -d /tmp/odl-offsite-XXXXXX)
           echo "WORKDIR=${WORKDIR}" >> "$GITHUB_ENV"
 
@@ -90,9 +149,9 @@ jobs:
           CREATE_JSON=$(curl -fsS --max-time 90 -X POST \
             -H "X-Admin-Key: ${OPENDATALENS_ADMIN_KEY}" \
             "${BACKEND_BASE_URL%/}/api/admin/backup/create?note=${ENCODED_NOTE}")
-          FILENAME=$(echo "${CREATE_JSON}" | jq -r '.filename')
-          if [ -z "${FILENAME}" ] || [ "${FILENAME}" = "null" ]; then
-            echo "ERROR: Backup creation response did not include filename."
+          FILENAME=$(echo "${CREATE_JSON}" | jq -r '.filename // empty')
+          if ! [[ "${FILENAME}" =~ ^opendatalens_backup_[0-9]{8}_[0-9]{6}_[a-f0-9]{8}\.odlbkp\.zip$ ]]; then
+            echo "ERROR: Invalid or unsafe backup filename returned by backend: '${FILENAME}'."
             exit 1
           fi
 
@@ -111,43 +170,48 @@ jobs:
           fi
 
           age -r "${BACKUP_AGE_PUBLIC_KEY}" -o "${ENC_PATH}" "${RAW_PATH}"
-          shred -u "${RAW_PATH}" || rm -f "${RAW_PATH}"
+          # Best-effort temporary file cleanup (shared CI runner disks do not guarantee hardware-level secure erasure)
+          shred -u "${RAW_PATH}" 2>/dev/null || rm -f "${RAW_PATH}"
 
           LOCAL_ENC_BYTES=$(wc -c < "${ENC_PATH}")
           REMOTE_KEY="backups/${FILENAME}.age"
-          ENDPOINT_ARGS=""
+
+          ENDPOINT_ARGS=()
           if [ -n "${OFFSITE_S3_ENDPOINT}" ]; then
-            ENDPOINT_ARGS="--endpoint-url ${OFFSITE_S3_ENDPOINT}"
+            ENDPOINT_ARGS=(--endpoint-url "${OFFSITE_S3_ENDPOINT}")
           fi
 
-          aws s3 cp ${ENDPOINT_ARGS} "${ENC_PATH}" "s3://${OFFSITE_S3_BUCKET}/${REMOTE_KEY}" --only-show-errors
-          REMOTE_BYTES=$(aws s3api head-object ${ENDPOINT_ARGS} --bucket "${OFFSITE_S3_BUCKET}" --key "${REMOTE_KEY}" --query 'ContentLength' --output text)
+          aws s3 cp "${ENDPOINT_ARGS[@]}" "${ENC_PATH}" "s3://${OFFSITE_S3_BUCKET}/${REMOTE_KEY}" --only-show-errors --no-progress
+          REMOTE_BYTES=$(aws s3api head-object "${ENDPOINT_ARGS[@]}" --bucket "${OFFSITE_S3_BUCKET}" --key "${REMOTE_KEY}" --query 'ContentLength' --output text)
           if [ "${REMOTE_BYTES}" != "${LOCAL_ENC_BYTES}" ]; then
             echo "ERROR: Remote object size mismatch (local=${LOCAL_ENC_BYTES}, remote=${REMOTE_BYTES})."
             exit 1
           fi
-          echo "Verified encrypted off-site upload: ${REMOTE_KEY} (${REMOTE_BYTES} bytes). Never stored in GitHub."
+          echo "Verified private encrypted off-site upload: ${REMOTE_KEY} (${REMOTE_BYTES} bytes, region=${AWS_DEFAULT_REGION})."
 
           RETENTION_KEEP="${OFFSITE_RETENTION_COUNT:-14}"
           if ! [[ "${RETENTION_KEEP}" =~ ^[0-9]+$ ]] || [ "${RETENTION_KEEP}" -lt 1 ]; then
             RETENTION_KEEP=14
           fi
-          OLD_KEYS=$(aws s3api list-objects-v2 ${ENDPOINT_ARGS} \
+          OLD_KEYS=$(aws s3api list-objects-v2 "${ENDPOINT_ARGS[@]}" \
             --bucket "${OFFSITE_S3_BUCKET}" \
             --prefix "backups/" \
             --query "reverse(sort_by(Contents[?ends_with(Key, '.odlbkp.zip.age')], &LastModified))[${RETENTION_KEEP}:].Key" \
             --output text)
           if [ -n "${OLD_KEYS}" ] && [ "${OLD_KEYS}" != "None" ]; then
             for k in ${OLD_KEYS}; do
-              aws s3 rm ${ENDPOINT_ARGS} "s3://${OFFSITE_S3_BUCKET}/${k}" --only-show-errors
-              echo "Pruned expired remote archive: ${k}"
+              if [ "${k}" != "${REMOTE_KEY}" ]; then
+                aws s3 rm "${ENDPOINT_ARGS[@]}" "s3://${OFFSITE_S3_BUCKET}/${k}" --only-show-errors
+                echo "Pruned expired remote archive: ${k}"
+              fi
             done
           fi
 
-      - name: Securely wipe runner workspace on exit
+      - name: Best-effort cleanup of runner temporary files
         if: always()
         run: |
           if [ -n "${WORKDIR:-}" ] && [ -d "${WORKDIR}" ]; then
+            # Best-effort cleanup on shared runner disk (not guaranteed hardware-level secure erasure)
             find "${WORKDIR}" -type f -exec shred -u {} \; 2>/dev/null || true
             rm -rf "${WORKDIR}"
           fi
