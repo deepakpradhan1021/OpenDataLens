@@ -273,6 +273,8 @@ def get_chart_data(req: ChartDataRequest):
         top_n=req.top_n,
         filter_min=req.filter_min,
         filter_max=req.filter_max,
+        filter_keyword=req.filter_keyword,
+        color_by=req.color_by,
         exclude_nulls=req.exclude_nulls
     )
     return ChartDataResponse(**res)

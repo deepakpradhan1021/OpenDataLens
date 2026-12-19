@@ -107,12 +107,25 @@ def get_report_preview_data(session_id: str = "default"):
     """
     Returns structured data for the interactive in-browser report preview modal.
     """
+    import math
     df, dataset_meta, quality_summary, eval_dict, best_info, problem_type, clean_history = _get_report_context(session_id)
-    
+
     preview_rows = []
     columns_summary = []
     if df is not None:
-        preview_rows = df.head(15).to_dict(orient="records")
+        for row in df.head(15).to_dict(orient="records"):
+            clean_r = {}
+            for k, v in row.items():
+                if v is None or pd.isna(v):
+                    clean_r[str(k)] = None
+                elif hasattr(v, "item"):
+                    py_v = v.item()
+                    clean_r[str(k)] = None if isinstance(py_v, float) and (math.isnan(py_v) or math.isinf(py_v)) else py_v
+                elif isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    clean_r[str(k)] = None
+                else:
+                    clean_r[str(k)] = v
+            preview_rows.append(clean_r)
         for col in df.columns:
             columns_summary.append({
                 "name": str(col),

@@ -20,7 +20,7 @@ def detect_column_semantic_type(series: pd.Series) -> str:
         sample = series.dropna().head(20)
         if len(sample) > 0:
             try:
-                parsed = pd.to_datetime(sample, errors="coerce")
+                parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
                 if parsed.notna().mean() >= 0.8:
                     return "datetime"
             except Exception:
@@ -48,6 +48,8 @@ def compute_chart_data(
     top_n: int = 15,
     filter_min: Optional[float] = None,
     filter_max: Optional[float] = None,
+    filter_keyword: Optional[str] = None,
+    color_by: Optional[str] = None,
     exclude_nulls: bool = True
 ) -> Dict[str, Any]:
     """
@@ -78,11 +80,18 @@ def compute_chart_data(
         if y_col and y_col in work_df.columns:
             work_df = work_df.dropna(subset=[y_col])
 
-    if filter_min is not None and y_col and y_col in work_df.columns:
-        work_df = work_df[work_df[y_col] >= filter_min]
+    if filter_keyword and filter_keyword.strip():
+        kw = filter_keyword.strip().lower()
+        work_df = work_df[work_df[x_col].astype(str).str.lower().str.contains(kw, regex=False, na=False)]
 
-    if filter_max is not None and y_col and y_col in work_df.columns:
-        work_df = work_df[work_df[y_col] <= filter_max]
+    filter_target_col = y_col if (y_col and y_col in work_df.columns) else (x_col if pd.api.types.is_numeric_dtype(work_df[x_col]) else None)
+    if filter_min is not None and filter_target_col:
+        num_s = pd.to_numeric(work_df[filter_target_col], errors="coerce")
+        work_df = work_df[num_s >= filter_min]
+
+    if filter_max is not None and filter_target_col:
+        num_s = pd.to_numeric(work_df[filter_target_col], errors="coerce")
+        work_df = work_df[num_s <= filter_max]
 
     total_valid = len(work_df)
     if total_valid == 0:
@@ -101,7 +110,7 @@ def compute_chart_data(
     if chart_type == "histogram":
         s = pd.to_numeric(work_df[x_col], errors="coerce").dropna()
         if len(s) == 0:
-            return {"chart_type": chart_type, "data": [], "insights": {"warning": "No numeric data for histogram."}}
+            return {"chart_type": chart_type, "x_col": x_col, "data": [], "insights": {"warning": "No numeric data for histogram."}, "total_rows": len(df), "valid_rows": 0}
 
         counts, bin_edges = np.histogram(s, bins=max(5, min(30, bins)))
         hist_data = []
@@ -129,10 +138,80 @@ def compute_chart_data(
         }
         return {"chart_type": chart_type, "data": hist_data, "insights": insights, "total_rows": len(df)}
 
+    # --- 1b. BOX PLOT (Quartiles, Median & Whiskers) ---
+    if chart_type == "boxplot":
+        box_items: List[Dict[str, Any]] = []
+        val_col = y_col if (y_col and y_col in work_df.columns and pd.api.types.is_numeric_dtype(work_df[y_col])) else (
+            x_col if pd.api.types.is_numeric_dtype(work_df[x_col]) else None
+        )
+        if not val_col:
+            return {
+                "chart_type": chart_type,
+                "x_col": x_col,
+                "y_col": y_col,
+                "data": [],
+                "insights": {"warning": "Box plot requires at least one numeric feature on X or Y axis."},
+                "total_rows": len(df),
+                "valid_rows": 0,
+            }
+
+        def _quartiles(series: pd.Series, label: str) -> Optional[Dict[str, Any]]:
+            s_clean = pd.to_numeric(series, errors="coerce").dropna()
+            if s_clean.empty:
+                return None
+            q25 = float(s_clean.quantile(0.25))
+            med = float(s_clean.median())
+            q75 = float(s_clean.quantile(0.75))
+            iqr = q75 - q25
+            lo_fence = q25 - 1.5 * iqr
+            hi_fence = q75 + 1.5 * iqr
+            out_cnt = int(((s_clean < lo_fence) | (s_clean > hi_fence)).sum()) if iqr > 0 else 0
+            return {
+                "name": str(label),
+                "min": round(float(s_clean.min()), 3),
+                "q25": round(q25, 3),
+                "median": round(med, 3),
+                "value": round(med, 3),
+                "q75": round(q75, 3),
+                "max": round(float(s_clean.max()), 3),
+                "iqr": round(iqr, 3),
+                "outlier_count": out_cnt,
+                "count": int(len(s_clean)),
+            }
+
+        if val_col == y_col and not is_x_numeric:
+            grouped = work_df.groupby(x_col, observed=False)
+            for cat, gdf in grouped:
+                qrow = _quartiles(gdf[val_col], str(cat))
+                if qrow:
+                    box_items.append(qrow)
+            box_items.sort(key=lambda item: item["median"], reverse=True)
+            box_items = box_items[: (top_n or 15)]
+        else:
+            qrow = _quartiles(work_df[val_col], val_col)
+            if qrow:
+                box_items.append(qrow)
+
+        total_out = sum(b["outlier_count"] for b in box_items)
+        return {
+            "chart_type": chart_type,
+            "x_col": x_col,
+            "y_col": y_col,
+            "data": box_items,
+            "insights": {
+                "trend_type": "distribution_quartiles",
+                "groups": len(box_items),
+                "total_outliers": total_out,
+                "summary_text": f"Box-and-whisker quartiles computed across {len(box_items)} group(s) for '{val_col}' ({total_out} IQR outliers).",
+            },
+            "total_rows": len(df),
+            "valid_rows": total_valid,
+        }
+
     # --- 2. SCATTER PLOT ---
     if chart_type == "scatter":
         if not y_col or y_col not in work_df.columns:
-            return {"chart_type": chart_type, "data": [], "insights": {"error": "Scatter plot requires both X and Y columns."}}
+            return {"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "data": [], "insights": {"error": "Scatter plot requires both X and Y columns."}, "total_rows": len(df), "valid_rows": 0}
 
         x_s = pd.to_numeric(work_df[x_col], errors="coerce")
         y_s = pd.to_numeric(work_df[y_col], errors="coerce")
@@ -140,7 +219,7 @@ def compute_chart_data(
         sub = pd.DataFrame({"x": x_s[valid_mask], "y": y_s[valid_mask]}).reset_index(drop=True)
 
         if len(sub) == 0:
-            return {"chart_type": chart_type, "data": [], "insights": {"warning": "No paired numeric points available."}}
+            return {"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "data": [], "insights": {"warning": "No paired numeric points available."}, "total_rows": len(df), "valid_rows": 0}
 
         # Calculate exact correlation
         corr = float(sub["x"].corr(sub["y"])) if len(sub) > 1 else 0.0
@@ -184,10 +263,10 @@ def compute_chart_data(
     if chart_type == "heatmap":
         num_cols = work_df.select_dtypes(include=[np.number]).columns.tolist()
         if len(num_cols) < 2:
-            return {"chart_type": chart_type, "data": [], "insights": {"warning": "Dataset requires at least 2 numerical columns for correlation matrix."}}
+            return {"chart_type": chart_type, "x_col": x_col, "data": [], "insights": {"warning": "Dataset requires at least 2 numerical columns for correlation matrix."}, "total_rows": len(df), "valid_rows": 0}
 
-        # Up to top 10 columns for readable visual matrix
-        cols_to_use = num_cols[:10]
+        # Up to top 12 numeric columns for readable matrix
+        cols_to_use = num_cols[:12]
         corr_matrix = work_df[cols_to_use].corr(method="pearson").round(3)
         corr_matrix = corr_matrix.fillna(0.0)
 
@@ -384,10 +463,53 @@ def compute_chart_data(
             f"lowest in '{low['name']}' ({low['value']:,.2f})."
         )
 
+    # --- 4b. GROUPED BAR BREAKDOWN (color_by optional) ---
+    series_keys: Optional[List[str]] = None
+    if (
+        chart_type == "bar"
+        and color_by
+        and color_by in work_df.columns
+        and color_by != x_col
+        and not should_bin
+    ):
+        top_groups = work_df[color_by].astype(str).value_counts().head(5).index.tolist()
+        top_cats = work_df[x_col].astype(str).value_counts().head(top_n or 12).index.tolist()
+        grouped_df = work_df[work_df[x_col].astype(str).isin(top_cats) & work_df[color_by].astype(str).isin(top_groups)].copy()
+        if is_y_numeric and y_col:
+            pivot = grouped_df.pivot_table(index=grouped_df[x_col].astype(str), columns=grouped_df[color_by].astype(str), values=y_col, aggfunc=agg_fn, fill_value=0.0)
+        else:
+            pivot = grouped_df.assign(_cnt=1).pivot_table(index=grouped_df[x_col].astype(str), columns=grouped_df[color_by].astype(str), values="_cnt", aggfunc="sum", fill_value=0)
+        series_keys = [str(c) for c in pivot.columns.tolist()]
+        data_items = []
+        for idx_name, row in pivot.iterrows():
+            entry: Dict[str, Any] = {"name": str(idx_name), "count": int((work_df[x_col].astype(str) == str(idx_name)).sum())}
+            row_total = 0.0
+            for sk in series_keys:
+                v = round(float(row[sk]), 2) if pd.notna(row[sk]) else 0.0
+                entry[sk] = v
+                row_total += v
+            entry["value"] = round(row_total, 2)
+            data_items.append(entry)
+        return {
+            "chart_type": chart_type,
+            "x_col": x_col,
+            "y_col": y_col,
+            "series_keys": series_keys,
+            "data": data_items,
+            "insights": {
+                "trend_type": "grouped_comparison",
+                "groups": series_keys,
+                "summary_text": f"Grouped {agg_fn.upper()} breakdown of '{y_col or 'count'}' by '{x_col}' segmented across {len(series_keys)} '{color_by}' groups.",
+            },
+            "total_rows": len(df),
+            "valid_rows": total_valid,
+        }
+
     return {
         "chart_type": chart_type,
         "x_col": x_col,
         "y_col": y_col,
+        "series_keys": series_keys,
         "data": data_items,
         "insights": insights,
         "total_rows": len(df),

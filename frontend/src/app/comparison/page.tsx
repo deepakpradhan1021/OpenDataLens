@@ -35,7 +35,7 @@ import {
   ScatterChart,
   Scatter,
 } from "recharts";
-import { api } from "@/lib/api";
+import { api, categorizeApiError } from "@/lib/api";
 import {
   ModelComparisonResponse,
   ModelDiagnosticsResponse,
@@ -78,6 +78,7 @@ export default function ComparisonPage() {
 
   // Metric to chart
   const [selectedMetric, setSelectedMetric] = useState<string>("");
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => {
     async function init() {
@@ -129,8 +130,14 @@ export default function ComparisonPage() {
     }
   }, [activeTab, selectedModel]);
 
-  const handleDownloadModel = (modelName: string) => {
-    window.open(api.downloadModelPipeline(modelName), "_blank");
+  const handleDownloadModel = async (modelName: string) => {
+    try {
+      setDownloadError(null);
+      await api.downloadFileWithAuth(api.downloadModelPipeline(modelName), `${modelName}_pipeline.joblib`);
+    } catch (err: any) {
+      console.error("Failed to download model pipeline:", err);
+      setDownloadError(categorizeApiError(err).message || "Failed to download serialized model pipeline.");
+    }
   };
 
   if (loading) {

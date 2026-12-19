@@ -758,6 +758,26 @@ export const api = {
     return `${API_BASE_URL}/reports/project-state?session_id=${sid}`;
   },
 
+  downloadFileWithAuth: async (urlOrPath: string, fallbackFilename: string): Promise<void> => {
+    const sid = getWorkspaceId();
+    const res = await apiClient.get(urlOrPath, {
+      responseType: "blob",
+      headers: { "X-Session-ID": sid },
+    });
+    const cd = res.headers?.["content-disposition"] || "";
+    const match = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
+    const filename = match && match[1] ? decodeURIComponent(match[1].replace(/"/g, "")) : fallbackFilename;
+    const blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 500);
+  },
+
   // Saved Projects Engine
   listProjects: async (sessionId?: string): Promise<{ projects: SavedProject[] }> => {
     const sid = sessionId || getWorkspaceId();

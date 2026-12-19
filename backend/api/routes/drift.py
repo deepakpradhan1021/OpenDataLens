@@ -11,7 +11,7 @@ import pandas as pd
 
 from backend.api.session_store import store
 from core.drift_detector import detect_dataset_drift
-from core.dataset_loader import load_csv_dataset
+from core.dataset_loader import load_uploaded_file
 
 router = APIRouter(prefix="/drift", tags=["Data Drift"])
 
@@ -60,12 +60,14 @@ def analyze_active_dataset_drift(
 
 
 @router.post("/compare-csv")
+@router.post("/compare-file")
 async def compare_target_csv_drift(
     target_file: UploadFile = File(...),
     session_id: str = Form("default")
 ):
     """
-    Compare the currently active workspace dataset (reference) against an uploaded target CSV dataset.
+    Compare the currently active workspace dataset (reference) against an uploaded target dataset
+    (supports CSV, TSV, Excel, JSON, PDF tables, SQL dumps).
     """
     ref_df = store.get_dataset(session_id)
     if ref_df is None:
@@ -76,12 +78,12 @@ async def compare_target_csv_drift(
 
     try:
         content = await target_file.read()
-        target_df, _ = load_csv_dataset(content, filename=target_file.filename or "target.csv")
+        target_df, _ = load_uploaded_file(content, filename=target_file.filename or "target.csv")
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse uploaded target CSV: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Failed to parse uploaded target file: {str(e)}")
 
     if len(target_df) < 5:
-        raise HTTPException(status_code=400, detail="Target CSV contains insufficient rows (< 5).")
+        raise HTTPException(status_code=400, detail="Target dataset contains insufficient rows (< 5).")
 
     drift_report = detect_dataset_drift(ref_df, target_df)
     return drift_report

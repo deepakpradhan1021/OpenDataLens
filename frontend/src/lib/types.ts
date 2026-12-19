@@ -272,6 +272,7 @@ export interface DriftAnalysisResponse {
   drifted_features_count: number;
   warning_features_count: number;
   stable_features_count: number;
+  insufficient_features_count?: number;
   total_features_evaluated: number;
   reference_rows: number;
   target_rows: number;
@@ -507,6 +508,8 @@ export interface ChartDataRequest {
   top_n?: number;
   filter_min?: number;
   filter_max?: number;
+  filter_keyword?: string;
+  color_by?: string;
   exclude_nulls?: boolean;
 }
 
@@ -553,6 +556,7 @@ export interface ChartDataResponse {
   chart_type: string;
   x_col?: string;
   y_col?: string;
+  series_keys?: string[] | null;
   data: ChartDataItem[] | { columns: string[]; matrix: Record<string, Record<string, number>> };
   insights: ChartDataInsights;
   total_rows: number;

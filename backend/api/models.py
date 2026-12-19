@@ -290,6 +290,8 @@ class ChartDataRequest(BaseModel):
     top_n: int = 15
     filter_min: Optional[float] = None
     filter_max: Optional[float] = None
+    filter_keyword: Optional[str] = None
+    color_by: Optional[str] = None
     exclude_nulls: bool = True
 
 
@@ -297,6 +299,7 @@ class ChartDataResponse(BaseModel):
     chart_type: str
     x_col: Optional[str] = None
     y_col: Optional[str] = None
+    series_keys: Optional[List[str]] = None
     data: Any
     insights: Dict[str, Any]
     total_rows: int

@@ -32,7 +32,7 @@ import {
   Upload
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
-import { api } from "@/lib/api";
+import { api, categorizeApiError } from "@/lib/api";
 import { ContextTip } from "@/components/context-tip";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import {
@@ -80,6 +80,7 @@ export default function ReportsPage() {
   const [isGeneratingShare, setIsGeneratingShare] = useState(false);
   const [generatedShare, setGeneratedShare] = useState<ShareInfo | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     async function init() {
@@ -295,6 +296,15 @@ export default function ReportsPage() {
   const projectStateUrl = api.getProjectStateUrl();
   const modelUrl = selectedModel ? api.getModelDownloadUrl(selectedModel) : "";
 
+  const handleDownloadWithSession = async (url: string, fallbackName: string) => {
+    try {
+      setExportError(null);
+      await api.downloadFileWithAuth(url, fallbackName);
+    } catch (err: any) {
+      setExportError(categorizeApiError(err).message || `Failed to download ${fallbackName}.`);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 lg:p-8 pb-28 sm:pb-32 selection:bg-emerald-500 selection:text-white transition-colors duration-200">
       <div className="max-w-7xl mx-auto space-y-8">
@@ -410,6 +420,12 @@ export default function ReportsPage() {
         </div>
 
         {/* Primary Export Cards Grid */}
+        {exportError && (
+          <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between">
+            <span>{exportError}</span>
+            <button type="button" onClick={() => setExportError(null)} className="text-xs underline ml-3">Dismiss</button>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {/* Card 1: Executive PDF Dossier */}
           <div className="rounded-2xl border border-border bg-card p-6 flex flex-col justify-between space-y-5 hover:border-emerald-500/50 hover:shadow-md transition-all duration-200">
@@ -428,14 +444,14 @@ export default function ReportsPage() {
               </p>
             </div>
             <div className="flex gap-2">
-              <a
-                href={pdfUrl}
-                download
+              <button
+                type="button"
+                onClick={() => handleDownloadWithSession(pdfUrl, "OpenDataLens_Report.pdf")}
                 className="flex-1 inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
               >
                 <Download className="w-4 h-4" />
                 <span>Download PDF</span>
-              </a>
+              </button>
               <button
                 onClick={handleOpenPreview}
                 className="px-3 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
@@ -462,14 +478,14 @@ export default function ReportsPage() {
                 Comprehensive 6-sheet workbook with Overview, Data Dictionary, Quality Audit, Cleaning Lineage, and Top Records.
               </p>
             </div>
-            <a
-              href={excelUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(excelUrl, "OpenDataLens_Dossier.xlsx")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
             >
               <Download className="w-4 h-4" />
               <span>Download Excel (.xlsx)</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 3: Cleaned Dataset CSV */}
@@ -488,14 +504,14 @@ export default function ReportsPage() {
                 Download the transformed dataset with imputed values, cleaned duplicates, and standard headers for Jupyter/Pandas.
               </p>
             </div>
-            <a
-              href={csvUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(csvUrl, "opendatalens_cleaned.csv")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Cleaned CSV</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 4: Interactive HTML Dossier */}
@@ -514,14 +530,14 @@ export default function ReportsPage() {
                 Self-contained, responsive report featuring metadata, data quality health scores, model scoreboard, and lineage.
               </p>
             </div>
-            <a
-              href={htmlUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(htmlUrl, "OpenDataLens_Report.html")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download HTML Dossier</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 5: Machine-Readable JSON Snapshot */}
@@ -540,14 +556,14 @@ export default function ReportsPage() {
                 Complete reproducible session snapshot including cleaning lineage, model configurations, and telemetry.
               </p>
             </div>
-            <a
-              href={projectStateUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(projectStateUrl, "OpenDataLens_ProjectState.json")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Project JSON</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 6: GitHub README Markdown */}
@@ -566,14 +582,14 @@ export default function ReportsPage() {
                 Pre-formatted GitHub Flavored Markdown summary ready for pull request descriptions, model cards, or research papers.
               </p>
             </div>
-            <a
-              href={mdUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(mdUrl, "OpenDataLens_Summary.md")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Markdown</span>
-            </a>
+            </button>
           </div>
         </div>
 
@@ -609,14 +625,14 @@ export default function ReportsPage() {
               </div>
 
               <div className="flex justify-start md:justify-end">
-                <a
-                  href={modelUrl}
-                  download
+                <button
+                  type="button"
+                  onClick={() => handleDownloadWithSession(modelUrl, `${selectedModel}_pipeline.joblib`)}
                   className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-md shadow-emerald-600/30 transition-all active:scale-95"
                 >
                   <Download className="w-4 h-4" />
                   <span>Export {selectedModel} .joblib</span>
-                </a>
+                </button>
               </div>
             </div>
           </div>
@@ -650,14 +666,14 @@ export default function ReportsPage() {
                 <h3 className="text-base font-bold text-foreground">Interactive Report Preview</h3>
               </div>
               <div className="flex items-center space-x-2">
-                <a
-                  href={pdfUrl}
-                  download
+                <button
+                  type="button"
+                  onClick={() => handleDownloadWithSession(pdfUrl, "OpenDataLens_Report.pdf")}
                   className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Download PDF</span>
-                </a>
+                </button>
                 <button
                   onClick={() => setShowPreviewModal(false)}
                   className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
@@ -712,9 +728,23 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Sample Data Table */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-semibold text-foreground">Dataset Records Preview</h4>
+              {/* Sample Data Table (filtered by includedSections) */}
+              {includedSections.includes("cleaning") && previewData?.clean_history && previewData.clean_history.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-foreground">Cleaning Lineage ({previewData.clean_history.length} steps)</h4>
+                  <div className="space-y-1 max-h-32 overflow-y-auto text-xs font-mono">
+                    {previewData.clean_history.map((st: any, idx: number) => (
+                      <div key={idx} className="p-2 rounded bg-muted/40 border border-border">
+                        Step {st.step ?? idx + 1}: {st.action}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {includedSections.includes("sample") && (
+                <div className="space-y-3">
+                  <h4 className="text-sm font-semibold text-foreground">Dataset Records Preview</h4>
                 <div className="overflow-x-auto border border-border rounded-xl">
                   <table className="w-full text-xs text-left">
                     <thead className="bg-muted/50 text-muted-foreground font-medium border-b border-border">
@@ -739,7 +769,8 @@ export default function ReportsPage() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -895,14 +926,14 @@ export default function ReportsPage() {
                         >
                           Restore
                         </button>
-                        <a
-                          href={api.getProjectBundleUrl(p.id)}
-                          download
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadWithSession(api.getProjectBundleUrl(p.id), `${p.name || p.id}.odl.zip`)}
                           className="px-3 py-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-medium transition-colors"
                           title="Download .odl archive"
                         >
                           Bundle (.odl)
-                        </a>
+                        </button>
                       </div>
                       <button
                         onClick={() => handleDeleteProject(p.id)}

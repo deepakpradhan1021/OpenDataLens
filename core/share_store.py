@@ -95,6 +95,28 @@ def _atomic_write_json(file_path: str, data: Dict[str, Any]):
     os.replace(temp_name, file_path)
 
 
+def _sanitize_json_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Replace NaN/Inf floats and numpy scalars with JSON-compliant Python primitives."""
+    import math
+    clean_records: List[Dict[str, Any]] = []
+    for row in records:
+        clean_row: Dict[str, Any] = {}
+        for k, v in row.items():
+            key = str(k)
+            if v is None:
+                clean_row[key] = None
+            else:
+                py_v = v.item() if hasattr(v, "item") else v
+                if isinstance(py_v, float) and (math.isnan(py_v) or math.isinf(py_v)):
+                    clean_row[key] = None
+                elif isinstance(py_v, (int, float, bool, str)):
+                    clean_row[key] = py_v
+                else:
+                    clean_row[key] = str(py_v)
+        clean_records.append(clean_row)
+    return clean_records
+
+
 def create_share_link(
     session_id: str,
     title: Optional[str] = None,
@@ -153,11 +175,11 @@ def create_share_link(
             "timestamp": str(step.get("timestamp", ""))[:19]
         })
 
-    # Build safe preview records (up to 20 rows max, never full raw dataset)
+    # Build safe preview records (up to 20 rows max, sanitized against NaN/Inf)
     preview_records = []
     columns_info = []
     if df is not None:
-        preview_records = df.head(20).to_dict(orient="records")
+        preview_records = _sanitize_json_records(df.head(20).to_dict(orient="records"))
         for col in df.columns:
             columns_info.append({
                 "name": str(col),
