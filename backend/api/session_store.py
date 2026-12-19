@@ -19,8 +19,10 @@ logger = logging.getLogger(__name__)
 SESSION_TTL_SECONDS = 7200
 # Job TTL: 1 hour after completion/failure before cleanup
 JOB_TTL_SECONDS = 3600
-# Maximum undo history snapshots per session (guards 512MB RAM budget)
+# Maximum undo/redo history snapshots per session (guards 512MB RAM budget)
 MAX_HISTORY_SNAPSHOTS = 8
+# Maximum concurrent in-memory sessions before LRU eviction (guards 512MB RAM budget)
+MAX_ACTIVE_SESSIONS = 25
 
 UUID_OR_SLUG_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 TOKEN_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{8,128}$")
@@ -105,6 +107,13 @@ class SessionStore:
         with self._lock:
             self._evict_expired_unlocked()
             if clean_id not in self._sessions:
+                while len(self._sessions) >= MAX_ACTIVE_SESSIONS:
+                    oldest_sid = min(
+                        self._sessions.keys(),
+                        key=lambda sid: self._sessions[sid].get("last_accessed_at", self._sessions[sid].get("updated_at", 0)),
+                    )
+                    del self._sessions[oldest_sid]
+                    logger.info("[SessionStore] LRU-evicted oldest inactive session to preserve RAM ceiling.")
                 self._sessions[clean_id] = {
                     "session_id": clean_id,
                     "dataset": None,
@@ -231,6 +240,8 @@ class SessionStore:
                     "rows": int(current_df.shape[0]),
                     "cols": int(current_df.shape[1])
                 })
+                if len(session["future"]) > MAX_HISTORY_SNAPSHOTS:
+                    session["future"].pop(0)
 
             # Pop previous snapshot
             prev = session["history"].pop()

@@ -54,9 +54,11 @@ export default function DashboardPage() {
         setActiveDataset(ds);
 
         if (ds) {
-          const q = await api.getQualityAnalysis().catch(() => null);
+          const [q, comp] = await Promise.all([
+            api.getQualityAnalysis().catch(() => null),
+            api.getModelComparison().catch(() => null),
+          ]);
           setQuality(q);
-          const comp = await api.getModelComparison().catch(() => null);
           setComparison(comp);
         }
       } catch (e) {

@@ -5,8 +5,12 @@ dataset context integration, and secure action execution.
 """
 
 from typing import Optional, List, Dict, Any
+import os
+import logging
 from fastapi import APIRouter, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger("OpenDataLens.Copilot")
 
 from core.ai_agent import run_agent_query, execute_approved_action
 from core.ai_provider import provider_manager
@@ -126,7 +130,10 @@ def query_copilot(
             technical_details=res.get("technical_details")
         )
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"AI Analyst engine error: {str(exc)}")
+        logger.error(f"Copilot query failed: {exc}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "AI Analyst engine encountered an unexpected internal error." if is_prod else f"AI Analyst engine error: {str(exc)}"
+        raise HTTPException(status_code=500, detail=msg)
 
 
 @router.post("/execute-action", response_model=ExecuteActionResponse)
@@ -152,4 +159,7 @@ def execute_action(req: ExecuteActionRequest):
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Action execution failed: {str(exc)}")
+        logger.error(f"Copilot action failed: {exc}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Action execution failed due to an internal error." if is_prod else f"Action execution failed: {str(exc)}"
+        raise HTTPException(status_code=500, detail=msg)

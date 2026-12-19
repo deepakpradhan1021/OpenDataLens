@@ -19,7 +19,7 @@ SENSITIVE_KEY_PATTERN = re.compile(
 # Sensitive In-Text Patterns (e.g. Bearer tokens, Admin keys)
 BEARER_PATTERN = re.compile(r"(bearer\s+)([a-zA-Z0-9_\-\.]+)", re.IGNORECASE)
 ADMIN_KEY_INLINE_PATTERN = re.compile(r"((?:admin[-_]?key|secret[-_]?key)\s*[:=]\s*)([^\s,;&]+)", re.IGNORECASE)
-HEX_SECRET_PATTERN = re.compile(r"([0-9a-fA-F]{32,64})")
+HEX_SECRET_PATTERN = re.compile(r"(?<!job_)(?<![a-fA-F0-9-])([0-9a-fA-F]{32,64})(?![a-fA-F0-9-])")
 
 
 def mask_session_id(session_id: Optional[str]) -> Optional[str]:
@@ -51,6 +51,9 @@ def sanitize_message_text(message: str) -> str:
 
     # Scrub inline admin keys
     clean = ADMIN_KEY_INLINE_PATTERN.sub(r"\1[REDACTED]", clean)
+
+    # Scrub long raw hex secrets (32-64 chars, excluding hyphenated UUIDs & job_ trace prefixes)
+    clean = HEX_SECRET_PATTERN.sub("[REDACTED_HEX]", clean)
 
     return clean
 

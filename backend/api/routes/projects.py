@@ -10,7 +10,10 @@ import logging
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, UploadFile, File, Response, Query, Header
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 import io
+
+MAX_BUNDLE_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB limit
 
 logger = logging.getLogger("OpenDataLens.Projects")
 
@@ -225,7 +228,10 @@ def download_bundle(
             raise HTTPException(status_code=404, detail=str(e))
         _handle_project_error(e)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to bundle project: {str(e)}")
+        logger.error(f"Failed to bundle project {project_id}: {e}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Failed to package project bundle due to an internal storage error." if is_prod else f"Failed to bundle project: {str(e)}"
+        raise HTTPException(status_code=500, detail=msg)
 
 
 @router.post("/import")
@@ -234,15 +240,33 @@ async def import_bundle(
     session_id: Optional[str] = Query(None),
     x_session_id: Optional[str] = Header(None, alias="X-Session-ID")
 ):
-    """Import an uploaded .odl bundle with size checks and traversal defense."""
+    """Import an uploaded .odl bundle with streaming size bounds and traversal defense."""
     sid = x_session_id or session_id
     if not sid or len(sid) < 8:
         raise HTTPException(status_code=400, detail="Valid session ID (8+ chars) required to import project bundle.")
     try:
-        content = await file.read()
-        res = import_project_bundle(content, session_id=sid)
+        chunks = []
+        total_read = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > MAX_BUNDLE_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Uploaded project bundle exceeds the maximum 25 MB limit."
+                )
+            chunks.append(chunk)
+        content = b"".join(chunks)
+        res = await run_in_threadpool(import_project_bundle, content, sid)
         return {"status": "success", "project": res}
+    except HTTPException:
+        raise
     except ValueError as e:
         _handle_project_error(e)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to import project bundle: {str(e)}")
+        logger.error(f"Failed to import project bundle: {e}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        msg = "Failed to import project bundle due to an internal error." if is_prod else f"Failed to import project bundle: {str(e)}"
+        raise HTTPException(status_code=500, detail=msg)

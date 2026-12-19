@@ -5,6 +5,7 @@ Dataset Ingestion and Exploration Routes for OpenDataLens.
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, status
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 import pandas as pd
 import numpy as np
 
@@ -156,16 +157,24 @@ async def upload_file(
             )
         )
 
-    content = await file.read()
+    chunks = []
+    total_read = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Uploaded file exceeds the maximum 25 MB size limit."
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
     if len(content) == 0:
         raise HTTPException(
             status_code=400,
             detail=f"The uploaded file '{file.filename}' is empty (0 bytes). Please upload a valid dataset."
-        )
-    if len(content) > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail="Uploaded file exceeds the maximum 25 MB size limit."
         )
 
     if telemetry_collector.is_memory_critical():
@@ -177,9 +186,9 @@ async def upload_file(
         )
 
     try:
-        df, meta = load_uploaded_file(content, filename=file.filename or "upload.csv", sheet_name=sheet_name)
+        df, meta = await run_in_threadpool(load_uploaded_file, content, file.filename or "upload.csv", None, sheet_name)
         store.set_dataset(session_id, df, meta)
-        analysis = analyze_data_quality(df)
+        analysis = await run_in_threadpool(analyze_data_quality, df, meta.get("suggested_target"))
         store.set_quality_analysis(session_id, analysis)
         audit_logger.record_event(
             event_type=AuditEventType.DATASET_UPLOAD,

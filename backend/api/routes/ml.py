@@ -43,6 +43,9 @@ from core.config import CLASSIFICATION_MODELS, REGRESSION_MODELS
 
 router = APIRouter(prefix="/ml", tags=["ML Studio"])
 
+# Concurrency cap to respect Render 512MB RAM & CPU constraints
+_TRAIN_SEMAPHORE = threading.Semaphore(2)
+
 
 @router.get("/target-candidates", response_model=TargetCandidatesResponse)
 def get_target_candidates(session_id: str = "default"):
@@ -63,8 +66,9 @@ def get_target_candidates(session_id: str = "default"):
 
 
 def _async_train_worker(job_id: str, req: TrainModelsRequest):
-    """Background worker function executing the training and evaluation loop."""
+    """Background worker function executing the training and evaluation loop (concurrency-bounded)."""
     start_total_time = time.time()
+    _TRAIN_SEMAPHORE.acquire()
     telemetry_collector.change_active_jobs(1)
     try:
         # Check if job was cancelled or workspace was cleared before starting
@@ -220,6 +224,7 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
         telemetry_collector.record_event("ml_training_failures")
     finally:
         telemetry_collector.change_active_jobs(-1)
+        _TRAIN_SEMAPHORE.release()
 
 
 @router.post("/train", response_model=TrainJobStartResponse)

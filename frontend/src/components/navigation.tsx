@@ -115,7 +115,7 @@ export function Navigation() {
       if (token) setWorkspaceId(token);
     });
 
-    // Subscribe to global cold-start state
+    // Subscribe to global cold-start state and initialize session/health once on mount
     const unsubscribe = subscribeColdStart((status) => {
       if (status.isWaking) {
         setApiHealth("waking");
@@ -131,7 +131,12 @@ export function Navigation() {
     return () => {
       unsubscribe();
     };
-  }, [pathname, checkConnection]);
+  }, [checkConnection]);
+
+  // Refresh active dataset name cleanly on route transitions without re-running /sessions/init
+  useEffect(() => {
+    refreshActiveDataset();
+  }, [pathname, refreshActiveDataset]);
 
   // Close all menus on pathname route change
   useEffect(() => {

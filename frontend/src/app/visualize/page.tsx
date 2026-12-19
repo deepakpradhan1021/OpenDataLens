@@ -155,7 +155,17 @@ export default function VisualizePage() {
   const [excludeNulls, setExcludeNulls] = useState<boolean>(true);
   const [filterKeyword, setFilterKeyword] = useState<string>("");
   const [minThreshold, setMinThreshold] = useState<string>("");
+  const [debouncedFilterKeyword, setDebouncedFilterKeyword] = useState<string>("");
+  const [debouncedMinThreshold, setDebouncedMinThreshold] = useState<string>("");
   const [showGrid, setShowGrid] = useState<boolean>(true);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedFilterKeyword(filterKeyword);
+      setDebouncedMinThreshold(minThreshold);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [filterKeyword, minThreshold]);
   const [showLegend, setShowLegend] = useState<boolean>(true);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
@@ -320,7 +330,7 @@ export default function VisualizePage() {
       setServerChartLoading(true);
       setServerChartResponse(null);
       try {
-        const thresh = minThreshold.trim() && !isNaN(Number(minThreshold)) ? Number(minThreshold) : undefined;
+        const thresh = debouncedMinThreshold.trim() && !isNaN(Number(debouncedMinThreshold)) ? Number(debouncedMinThreshold) : undefined;
         const resp = await api.getChartData({
           chart_type: chartType,
           x_col: xAxisCol,
@@ -331,7 +341,7 @@ export default function VisualizePage() {
           sort_by: sortBy,
           top_n: topN,
           filter_min: thresh,
-          filter_keyword: filterKeyword.trim() || undefined,
+          filter_keyword: debouncedFilterKeyword.trim() || undefined,
           color_by: chartType === "bar" && colorByCol ? colorByCol : undefined,
           exclude_nulls: excludeNulls,
         });
@@ -381,8 +391,8 @@ export default function VisualizePage() {
     binNumeric,
     sortBy,
     excludeNulls,
-    minThreshold,
-    filterKeyword,
+    debouncedMinThreshold,
+    debouncedFilterKeyword,
     colorByCol,
     savedPresets,
   ]);

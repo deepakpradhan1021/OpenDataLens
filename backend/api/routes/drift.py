@@ -6,6 +6,7 @@ Kolmogorov-Smirnov statistics, categorical TVD, and schema shift analysis.
 
 from typing import Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 import pandas as pd
 
@@ -78,12 +79,12 @@ async def compare_target_csv_drift(
 
     try:
         content = await target_file.read()
-        target_df, _ = load_uploaded_file(content, filename=target_file.filename or "target.csv")
+        target_df, _ = await run_in_threadpool(load_uploaded_file, content, target_file.filename or "target.csv")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse uploaded target file: {str(e)}")
 
     if len(target_df) < 5:
         raise HTTPException(status_code=400, detail="Target dataset contains insufficient rows (< 5).")
 
-    drift_report = detect_dataset_drift(ref_df, target_df)
+    drift_report = await run_in_threadpool(detect_dataset_drift, ref_df, target_df)
     return drift_report
