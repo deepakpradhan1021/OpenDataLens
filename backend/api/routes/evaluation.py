@@ -192,9 +192,11 @@ def explain_sample_prediction(req: ExplainSampleRequest):
     problem_type = ml_meta.get("problem_type", "classification")
     feature_cols = ml_meta.get("feature_cols", [])
 
+    X_ref = ml_meta.get("X_train") if ml_meta.get("X_train") is not None else X_test
     return explain_single_prediction(
         pipeline=pipeline,
         sample_row=sample_row,
         feature_names=feature_cols,
-        problem_type=problem_type
+        problem_type=problem_type,
+        X_ref=X_ref,
     )

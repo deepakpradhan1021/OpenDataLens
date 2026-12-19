@@ -28,8 +28,12 @@ from core.ml_studio import (
     detect_target_candidates,
     prepare_train_test_split,
     train_model_pipeline,
-    run_kfold_cross_validation
+    run_kfold_cross_validation,
+    validate_training_features,
+    run_kmeans_pca,
+    predict_with_trained_model,
 )
+from pydantic import BaseModel, Field
 from core.evaluator import (
     evaluate_classification_model,
     evaluate_regression_model,
@@ -113,7 +117,8 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
                     y_train=y_train,
                     scaler_type=req.scaler_type,
                     cv_folds=req.cv_folds,
-                    random_state=req.random_state
+                    random_state=req.random_state,
+                    balanced=req.balanced,
                 )
             except Exception as cv_err:
                 logger.warning(f"[ML Worker] CV failed for {model_key}: {cv_err}")
@@ -126,7 +131,8 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
                 X_train=X_train,
                 y_train=y_train,
                 scaler_type=req.scaler_type,
-                random_state=req.random_state
+                random_state=req.random_state,
+                balanced=req.balanced,
             )
 
             # 3. Evaluate on unseen test set
@@ -168,6 +174,8 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
             "test_size": req.test_size,
             "scaler": req.scaler_type,
             "cv_folds": req.cv_folds,
+            "balanced": req.balanced,
+            "X_train": X_train,
             "X_test": X_test,
             "y_test": y_test
         }
@@ -270,19 +278,24 @@ def start_model_training(req: TrainModelsRequest):
             detail=f"Invalid model architectures for {req.problem_type}: {invalid_models}. Allowed: {list(allowed_models.keys())}"
         )
 
+    # 6b. Pre-training guardrails (drop constant columns if possible & surface warnings)
+    effective_features, feature_warnings = validate_training_features(df, req.feature_cols, req.target_col)
+    effective_req = req.model_copy(update={"feature_cols": effective_features})
+
     # 7. Generate a cryptographically strong unguessable job identifier
     job_id = f"job_{uuid.uuid4().hex}_{secrets.token_hex(6)}"
     store.create_job(job_id=job_id, session_id=req.session_id, total_models=len(req.selected_models))
 
     # Launch background thread for non-blocking asynchronous execution
-    thread = threading.Thread(target=_async_train_worker, args=(job_id, req), daemon=True)
+    thread = threading.Thread(target=_async_train_worker, args=(job_id, effective_req), daemon=True)
     thread.start()
 
     return TrainJobStartResponse(
         job_id=job_id,
         status="running",
         total_models=len(req.selected_models),
-        message="Model training initiated in background job."
+        message="Model training initiated in background job.",
+        warnings=feature_warnings,
     )
 
 
@@ -346,3 +359,79 @@ def export_experiments(session_id: str = "default"):
             "Content-Disposition": f"attachment; filename=experiments_{session_id[:8]}.json"
         }
     )
+
+
+class ClusterRequest(BaseModel):
+    session_id: str = "default"
+    feature_cols: List[str]
+    n_clusters: int = Field(default=3, ge=2, le=10)
+    scaler_type: str = "standard"
+
+
+@router.post("/cluster")
+def cluster_dataset(req: ClusterRequest):
+    """Execute unsupervised K-Means clustering and 2D PCA projection over selected features."""
+    df = store.get_dataset(req.session_id)
+    if df is None:
+        raise HTTPException(status_code=404, detail="No active dataset in session.")
+    missing = [c for c in req.feature_cols if c not in df.columns]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Feature columns not found: {missing}")
+    try:
+        return run_kmeans_pca(
+            df=df,
+            feature_cols=req.feature_cols,
+            n_clusters=req.n_clusters,
+            scaler_type=req.scaler_type,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Clustering failed: {str(exc)}")
+
+
+class PredictRequest(BaseModel):
+    session_id: str = "default"
+    model_key: Optional[str] = None
+    records: List[Dict[str, Any]]
+
+
+@router.post("/predict")
+def predict_live(req: PredictRequest):
+    """Run live single-row or batch inference against a fitted workspace ML pipeline."""
+    session = store.get_or_create_session(req.session_id)
+    trained_models = session.get("trained_models", {})
+    ml_meta = session.get("ml_meta", {})
+    if not trained_models:
+        raise HTTPException(status_code=404, detail="No trained models found in session. Train models in ML Studio first.")
+
+    target_key = req.model_key or list(trained_models.keys())[0]
+    pipeline = trained_models.get(target_key)
+    if pipeline is None:
+        for k, ev in (session.get("model_evaluations") or {}).items():
+            if ev.get("model_name") == target_key:
+                target_key = k
+                pipeline = trained_models.get(k)
+                break
+    if pipeline is None:
+        raise HTTPException(status_code=404, detail=f"Model '{target_key}' not found in trained models.")
+
+    feature_cols = ml_meta.get("feature_cols", [])
+    problem_type = ml_meta.get("problem_type", "classification")
+    try:
+        results = predict_with_trained_model(
+            pipeline=pipeline,
+            records=req.records,
+            feature_cols=feature_cols,
+            problem_type=problem_type,
+        )
+        return {
+            "model_key": target_key,
+            "problem_type": problem_type,
+            "feature_cols": feature_cols,
+            "predictions": results,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Prediction inference failed: {str(exc)}")

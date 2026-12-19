@@ -561,6 +561,36 @@ export const api = {
     return `${API_BASE_URL}/ml/experiments/export?session_id=${sid}`;
   },
 
+  runClustering: async (
+    featureCols: string[],
+    nClusters: number = 3,
+    scalerType: string = "standard",
+    sessionId?: string
+  ) => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post("/ml/cluster", {
+      session_id: sid,
+      feature_cols: featureCols,
+      n_clusters: nClusters,
+      scaler_type: scalerType,
+    });
+    return data;
+  },
+
+  predictWithModel: async (
+    records: Record<string, any>[],
+    modelKey?: string,
+    sessionId?: string
+  ) => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post("/ml/predict", {
+      session_id: sid,
+      model_key: modelKey,
+      records,
+    });
+    return data;
+  },
+
   // Evaluation & Explainability
   getModelComparison: async (sessionId?: string): Promise<ModelComparisonResponse> => {
     const sid = sessionId || getWorkspaceId();

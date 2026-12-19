@@ -183,6 +183,7 @@ export interface TrainModelsRequest {
   test_size: number;
   random_state?: number;
   cv_folds?: number;
+  balanced?: boolean;
 }
 
 export interface TrainJobStartResponse {
@@ -190,6 +191,28 @@ export interface TrainJobStartResponse {
   status: string;
   total_models: number;
   message: string;
+  warnings?: string[];
+}
+
+export interface ClusterAnalysisResponse {
+  n_clusters: number;
+  silhouette_score: number | null;
+  inertia: number;
+  explained_variance_ratio: number[];
+  cluster_sizes: Array<{ cluster: number; count: number }>;
+  points: Array<{ index: number; cluster: number; pc1: number; pc2: number }>;
+  total_rows: number;
+}
+
+export interface PredictLiveResponse {
+  model_key: string;
+  problem_type: string;
+  feature_cols: string[];
+  predictions: Array<{
+    row_index: number;
+    prediction: string | number;
+    probabilities?: Record<string, number>;
+  }>;
 }
 
 export interface JobStatusResponse {

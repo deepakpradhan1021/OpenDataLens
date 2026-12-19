@@ -145,6 +145,7 @@ class TrainModelsRequest(BaseModel):
     test_size: float = Field(default=0.2, ge=0.05, le=0.5)
     random_state: int = 42
     cv_folds: int = Field(default=5, ge=2, le=10)
+    balanced: bool = False
 
 
 class TrainJobStartResponse(BaseModel):
@@ -152,6 +153,7 @@ class TrainJobStartResponse(BaseModel):
     status: str = "running"
     total_models: int
     message: str
+    warnings: List[str] = []
 
 
 class JobStatusResponse(BaseModel):

@@ -19,13 +19,26 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
+import {
+  ResponsiveContainer,
+  ScatterChart,
+  Scatter,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Cell,
+} from "recharts";
 import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
-import { TargetCandidatesResponse, JobStatusResponse } from "@/lib/types";
+import { TargetCandidatesResponse, JobStatusResponse, ClusterAnalysisResponse } from "@/lib/types";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
 
+const CLUSTER_COLORS = ["#10B981", "#8B5CF6", "#F59E0B", "#3B82F6", "#EC4899", "#06B6D4", "#EF4444", "#14B8A6"];
+
 const CLASSIFICATION_MODELS = [
+  { id: "dummy_baseline", name: "Dummy Baseline (Majority)", desc: "Zero-skill reference benchmark", default: true },
   { id: "logistic_regression", name: "Logistic Regression", desc: "Linear baseline with L2 penalty", default: true },
   { id: "random_forest", name: "Random Forest Classifier", desc: "Ensemble of 100 decision trees", default: true },
   { id: "gradient_boosting", name: "Gradient Boosting", desc: "Sequential boosting on residual errors", default: true },
@@ -35,6 +48,7 @@ const CLASSIFICATION_MODELS = [
 ];
 
 const REGRESSION_MODELS = [
+  { id: "dummy_baseline", name: "Dummy Baseline (Mean)", desc: "Constant mean baseline reference", default: true },
   { id: "ridge_regression", name: "Ridge Regression", desc: "L2 regularized linear model", default: true },
   { id: "linear_regression", name: "Linear Regression", desc: "Ordinary least squares estimator", default: true },
   { id: "random_forest", name: "Random Forest Regressor", desc: "Bagged trees with mean aggregation", default: true },
@@ -57,6 +71,12 @@ export default function StudioPage() {
   const [testSize, setTestSize] = useState(0.2);
   const [randomSeed, setRandomSeed] = useState(42);
   const [cvFolds, setCvFolds] = useState(5);
+  const [balancedWeights, setBalancedWeights] = useState(false);
+  const [trainWarnings, setTrainWarnings] = useState<string[]>([]);
+  const [clusterCount, setClusterCount] = useState(3);
+  const [clusterLoading, setClusterLoading] = useState(false);
+  const [clusterResult, setClusterResult] = useState<ClusterAnalysisResponse | null>(null);
+  const [clusterError, setClusterError] = useState<string | null>(null);
 
   // Job Polling State
   const [jobId, setJobId] = useState<string | null>(null);
@@ -204,8 +224,10 @@ export default function StudioPage() {
         test_size: testSize,
         random_state: randomSeed,
         cv_folds: cvFolds,
+        balanced: problemType === "classification" ? balancedWeights : false,
       });
 
+      setTrainWarnings(resp.warnings || []);
       setJobId(resp.job_id);
 
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
@@ -559,6 +581,21 @@ export default function StudioPage() {
                   ))}
                 </div>
               </div>
+
+              {problemType === "classification" && (
+                <label className="flex items-start space-x-2 pt-2 border-t border-border cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={balancedWeights}
+                    onChange={(e) => setBalancedWeights(e.target.checked)}
+                    className="rounded border-border text-emerald-600 focus:ring-emerald-500 mt-0.5 accent-emerald-600"
+                  />
+                  <span className="text-muted-foreground leading-snug">
+                    <strong className="text-foreground block">Handle Class Imbalance</strong>
+                    Apply <code className="font-mono text-[10px]">class_weight=&quot;balanced&quot;</code> to linear &amp; tree estimators.
+                  </span>
+                </label>
+              )}
             </div>
           </div>
 
@@ -655,6 +692,20 @@ export default function StudioPage() {
                 })}
               </div>
 
+              {trainWarnings.length > 0 && (
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs space-y-1">
+                  <div className="font-semibold flex items-center space-x-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Pre-Training Guardrail Notices</span>
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    {trainWarnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className="pt-4 border-t border-border flex justify-end">
                 <button
                   type="button"
@@ -669,6 +720,107 @@ export default function StudioPage() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Unsupervised K-Means Clustering & 2D PCA Exploration */}
+        <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+            <div className="flex items-center space-x-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Unsupervised Clustering &amp; 2D PCA Projection</h2>
+                <p className="text-xs text-muted-foreground">Discover natural segments across your selected features using K-Means + Principal Component Analysis</p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-2.5">
+              <label className="text-xs text-muted-foreground flex items-center space-x-1.5">
+                <span>Clusters (k):</span>
+                <select
+                  value={clusterCount}
+                  onChange={(e) => setClusterCount(Number(e.target.value))}
+                  className="bg-background border border-border rounded-lg px-2 py-1 text-xs text-foreground font-mono"
+                >
+                  {[2, 3, 4, 5, 6, 7, 8].map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                disabled={clusterLoading || isOfflineMode || featureCols.length < 2}
+                onClick={async () => {
+                  setClusterLoading(true);
+                  setClusterError(null);
+                  try {
+                    const res = await api.runClustering(featureCols, clusterCount, scalerType);
+                    setClusterResult(res);
+                  } catch (err: any) {
+                    setClusterError(categorizeApiError(err).message || "Clustering failed.");
+                  } finally {
+                    setClusterLoading(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+              >
+                {clusterLoading ? "Clustering..." : "Run K-Means + PCA"}
+              </button>
+            </div>
+          </div>
+
+          {clusterError && (
+            <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs">
+              {clusterError}
+            </div>
+          )}
+
+          {clusterResult && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Silhouette Score</div>
+                  <div className="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                    {clusterResult.silhouette_score !== null ? clusterResult.silhouette_score.toFixed(3) : "N/A"}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">PCA Variance (PC1+PC2)</div>
+                  <div className="text-lg font-bold font-mono text-foreground">
+                    {((clusterResult.explained_variance_ratio.reduce((a, b) => a + b, 0)) * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Inertia</div>
+                  <div className="text-lg font-bold font-mono text-foreground">{clusterResult.inertia.toLocaleString()}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Segment Sizes</div>
+                  <div className="text-[11px] font-mono text-muted-foreground mt-1">
+                    {clusterResult.cluster_sizes.map((cs) => `C${cs.cluster}:${cs.count}`).join(" · ")}
+                  </div>
+                </div>
+              </div>
+
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart margin={{ top: 10, right: 20, left: 0, bottom: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" />
+                    <XAxis dataKey="pc1" type="number" name="PC1" stroke="#71717A" fontSize={11} />
+                    <YAxis dataKey="pc2" type="number" name="PC2" stroke="#71717A" fontSize={11} />
+                    <Tooltip cursor={{ strokeDasharray: "3 3" }} />
+                    <Scatter name="Clusters" data={clusterResult.points}>
+                      {clusterResult.points.map((pt, idx) => (
+                        <Cell key={idx} fill={CLUSTER_COLORS[pt.cluster % CLUSTER_COLORS.length]} />
+                      ))}
+                    </Scatter>
+                  </ScatterChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
