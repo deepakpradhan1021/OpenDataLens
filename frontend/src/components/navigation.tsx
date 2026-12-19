@@ -231,7 +231,7 @@ export function Navigation() {
         </div>
 
         {/* Center Section: Primary Navigation & More Dropdown (Tablet & Desktop) */}
-        <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5">
+        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
@@ -601,6 +601,7 @@ export function Navigation() {
             </div>
           )}
 
+          <nav aria-label="Mobile navigation" className="space-y-3.5">
           {/* 1. Primary Navigation */}
           <div>
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
@@ -656,6 +657,7 @@ export function Navigation() {
               })}
             </div>
           </div>
+          </nav>
 
           {/* 3. System & Workspace Management */}
           <div>

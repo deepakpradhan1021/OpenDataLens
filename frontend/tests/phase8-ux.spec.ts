@@ -82,4 +82,32 @@ test.describe("Phase 8.1 UX, Onboarding, Responsive Header & Explorer Improvemen
     expect(box).not.toBeNull();
     expect((box?.x || 0) + (box?.width || 0)).toBeLessThanOrEqual(862);
   });
+
+  test("Phase 8.8 accessibility: skip link, nav landmark, Copilot Escape/focus restore, and studio button semantics", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("opendatalens_tour_seen", "true");
+    });
+
+    await page.goto("/dashboard");
+    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Skip to main content" })).toBeAttached();
+
+    // Verify Share route isolates app chrome and Copilot widget
+    await page.goto("/share/nonexistent_token_check");
+    await expect(page.getByRole("navigation", { name: "Primary navigation" })).toHaveCount(0);
+    await expect(page.getByLabel("Toggle AI Analyst Copilot")).toHaveCount(0);
+
+    // Return to /studio and verify Copilot dialog Escape + focus restoration
+    await page.goto("/studio");
+    const copilotTrigger = page.getByLabel("Toggle AI Analyst Copilot");
+    await expect(copilotTrigger).toBeVisible();
+    await copilotTrigger.click();
+
+    const copilotDialog = page.getByRole("dialog", { name: "OpenDataLens AI Analyst Copilot" });
+    await expect(copilotDialog).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(copilotDialog).toHaveCount(0);
+    await expect(copilotTrigger).toBeFocused();
+  });
 });

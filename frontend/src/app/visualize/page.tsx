@@ -1496,6 +1496,11 @@ export default function VisualizePage() {
                     Select valid axes dimensions to render chart
                   </div>
                 ) : (
+                  <div
+                    className="w-full h-full"
+                    role="img"
+                    aria-label={`${chartType} chart visualization${xAxisCol ? ` of ${xAxisCol}` : ""}${yAxisCol ? ` by ${yAxisCol}` : ""}`}
+                  >
                   <ResponsiveContainer width="100%" height="100%">
                     {chartType === "boxplot" ? (
                       <BarChart data={activeChartData} margin={{ top: 10, right: 20, left: 0, bottom: 40 }}>
@@ -1613,6 +1618,7 @@ export default function VisualizePage() {
                       </PieChart>
                     )}
                   </ResponsiveContainer>
+                  </div>
                 )}
               </div>
 

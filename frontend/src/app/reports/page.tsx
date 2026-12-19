@@ -92,6 +92,21 @@ export default function ReportsPage() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!showPreviewModal && !showSaveModal && !showProjectsDrawer && !showShareModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setShowPreviewModal(false);
+        setShowSaveModal(false);
+        setShowProjectsDrawer(false);
+        setShowShareModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showPreviewModal, showSaveModal, showProjectsDrawer, showShareModal]);
+
+  useEffect(() => {
     async function init() {
       try {
         // Fetch active dataset
@@ -712,7 +727,12 @@ export default function ReportsPage() {
 
       {/* MODAL 1: REPORT PREVIEW MODAL */}
       {showPreviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Interactive Report Preview"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 sm:p-6 border-b border-border bg-muted/30">
@@ -730,6 +750,8 @@ export default function ReportsPage() {
                   <span>Download PDF</span>
                 </button>
                 <button
+                  type="button"
+                  aria-label="Close report preview"
                   onClick={() => setShowPreviewModal(false)}
                   className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                 >
@@ -833,7 +855,12 @@ export default function ReportsPage() {
 
       {/* MODAL 2: SAVE PROJECT MODAL */}
       {showSaveModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save Analysis Project"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -841,6 +868,8 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Save Analysis Project</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close save project modal"
                 onClick={() => setShowSaveModal(false)}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
@@ -903,7 +932,12 @@ export default function ReportsPage() {
 
       {/* DRAWER: SAVED PROJECTS DRAWER */}
       {showProjectsDrawer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Saved Projects Drawer"
+        >
           <div className="bg-card border-l border-border w-full max-w-lg h-full flex flex-col shadow-2xl p-6 space-y-6 overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -911,6 +945,8 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Saved Projects ({projectsList.length})</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close saved projects drawer"
                 onClick={() => setShowProjectsDrawer(false)}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
@@ -1085,7 +1121,12 @@ export default function ReportsPage() {
 
       {/* MODAL 3: SHARE MODAL */}
       {showShareModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share Report Link"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -1093,6 +1134,8 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Share Report Link</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close share modal"
                 onClick={() => {
                   setShowShareModal(false);
                   setGeneratedShare(null);

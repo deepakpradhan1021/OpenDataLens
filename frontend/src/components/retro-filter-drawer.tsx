@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Filter, X, Check, ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 
 export interface FilterState {
@@ -80,11 +80,45 @@ export function RetroFilterDrawer({
     filters.models.length +
     (filters.fastBaselinesOnly ? 1 : 0);
 
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
+      };
+      window.addEventListener("keydown", handleKeyDown);
+      const t = setTimeout(() => {
+        drawerRef.current?.querySelector<HTMLElement>("button")?.focus();
+      }, 0);
+      return () => {
+        window.removeEventListener("keydown", handleKeyDown);
+        clearTimeout(t);
+      };
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-xl max-h-[85vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="filter-drawer-title"
+    >
+      <div
+        ref={drawerRef}
+        className="w-full max-w-xl max-h-[85vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-muted/40">
           <div className="flex items-center space-x-2.5">
@@ -92,7 +126,7 @@ export function RetroFilterDrawer({
               <Filter className="w-3.5 h-3.5" />
             </div>
             <div>
-              <h3 className="font-semibold text-sm text-foreground">Filter Workspace Datasets</h3>
+              <h3 id="filter-drawer-title" className="font-semibold text-sm text-foreground">Filter Workspace Datasets</h3>
               <p className="text-[11px] text-muted-foreground">Refine by task type, domain, size and models</p>
             </div>
           </div>
@@ -108,7 +142,9 @@ export function RetroFilterDrawer({
               </button>
             )}
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close dataset filters"
               className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               <X className="w-4 h-4" />

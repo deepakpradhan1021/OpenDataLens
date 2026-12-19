@@ -339,7 +339,11 @@ export default function DriftPage() {
                   <div className="text-sm font-semibold text-foreground">Population Stability Index (PSI) by Feature</div>
                   <div className="text-[11px] font-mono text-muted-foreground">0.10 Warning • 0.25 Significant</div>
                 </div>
-                <div className="h-56 w-full">
+                <div
+                  className="h-56 w-full"
+                  role="img"
+                  aria-label="Population Stability Index bar chart across features"
+                >
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={driftReport.features.slice(0, 14)} margin={{ top: 10, right: 16, left: 0, bottom: 32 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />

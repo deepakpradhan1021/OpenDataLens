@@ -50,6 +50,21 @@ export function CopilotWidget() {
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const drawerPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsOpen(false);
+        setTimeout(() => triggerBtnRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen]);
 
   // Privacy & BYOK State (held only in component state, never persisted to disk)
   const [shareSampleRows, setShareSampleRows] = useState(false);
@@ -252,8 +267,10 @@ export function CopilotWidget() {
     <>
       {/* Floating Trigger Button */}
       <button
+        ref={triggerBtnRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
         aria-label="Toggle AI Analyst Copilot"
         className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 p-3 sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 flex items-center space-x-2 transition-all active:scale-95 group border border-violet-400/40"
       >
@@ -264,6 +281,9 @@ export function CopilotWidget() {
       {/* Floating Chat Drawer */}
       {isOpen && (
         <div
+          ref={drawerPanelRef}
+          role="dialog"
+          aria-label="OpenDataLens AI Analyst Copilot"
           className={`fixed bottom-24 sm:bottom-20 right-4 sm:right-6 z-50 rounded-2xl border border-violet-500/30 dark:border-violet-500/40 bg-card shadow-2xl shadow-indigo-950/25 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 transition-all ${
             isExpanded
               ? "w-[calc(100vw-2rem)] sm:w-[580px] h-[680px] max-h-[85vh]"
@@ -332,7 +352,11 @@ export function CopilotWidget() {
 
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  setIsOpen(false);
+                  setTimeout(() => triggerBtnRef.current?.focus(), 0);
+                }}
+                aria-label="Close AI Copilot"
                 className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
@@ -401,7 +425,7 @@ export function CopilotWidget() {
           )}
 
           {/* Messages Body */}
-          <div className="flex-1 p-3.5 overflow-y-auto space-y-3.5 text-xs">
+          <div aria-live="polite" className="flex-1 p-3.5 overflow-y-auto space-y-3.5 text-xs">
             {messages.map((m, idx) => (
               <div
                 key={idx}

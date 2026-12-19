@@ -667,10 +667,12 @@ export default function StudioPage() {
                 {currentModels.map((m) => {
                   const isChecked = selectedModels.includes(m.id);
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={m.id}
+                      aria-pressed={isChecked}
                       onClick={() => toggleModel(m.id)}
-                      className={`p-3.5 rounded-xl border cursor-pointer select-none transition-all flex items-start space-x-3 ${
+                      className={`w-full text-left p-3.5 rounded-xl border cursor-pointer select-none transition-all flex items-start space-x-3 ${
                         isChecked
                           ? "bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/20"
                           : "bg-muted/40 border-border hover:border-border/80"
@@ -687,7 +689,7 @@ export default function StudioPage() {
                         <div className="font-semibold text-xs text-foreground">{m.name}</div>
                         <p className="text-[11px] text-muted-foreground leading-relaxed">{m.desc}</p>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>

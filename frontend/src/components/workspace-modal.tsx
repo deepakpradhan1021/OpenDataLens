@@ -49,6 +49,8 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -68,13 +70,51 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
 
   useEffect(() => {
     if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       loadData();
       setActionNotice(null);
       setActionError(null);
       setConfirmDeleteId(null);
       setConfirmClearAll(false);
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    const t = setTimeout(() => {
+      dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
+    }, 0);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      clearTimeout(t);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -194,8 +234,16 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="workspace-modal-title"
+    >
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border bg-muted/20">
           <div className="flex items-center gap-3">
@@ -203,14 +251,16 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
               <FolderArchive className="size-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-foreground">Local Workspaces &amp; Persistence</h2>
+              <h2 id="workspace-modal-title" className="text-base font-semibold text-foreground">Local Workspaces &amp; Persistence</h2>
               <p className="text-xs text-muted-foreground">
                 IndexedDB storage • 100% private in browser • Zero external cloud required
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close workspace manager"
             className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <X className="size-4" />
