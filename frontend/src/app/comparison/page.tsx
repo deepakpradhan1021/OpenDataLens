@@ -334,11 +334,10 @@ export default function ComparisonPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div role="tablist" aria-label="Model comparison sections" className="flex items-center space-x-2 border-b border-border pb-2">
+        <div aria-label="Model comparison sections" className="flex items-center space-x-2 border-b border-border pb-2">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "leaderboard"}
+            aria-pressed={activeTab === "leaderboard"}
             onClick={() => setActiveTab("leaderboard")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "leaderboard"
@@ -352,8 +351,7 @@ export default function ComparisonPage() {
 
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "explainability"}
+            aria-pressed={activeTab === "explainability"}
             onClick={() => setActiveTab("explainability")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "explainability"
@@ -367,8 +365,7 @@ export default function ComparisonPage() {
 
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "experiments"}
+            aria-pressed={activeTab === "experiments"}
             onClick={() => setActiveTab("experiments")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "experiments"

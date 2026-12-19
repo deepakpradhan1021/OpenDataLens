@@ -392,9 +392,10 @@ flowchart TD
 
 ---
 
-## 13. Future-Readiness Integration Points (Phase 8+ Handover)
+## 13. Phase 8 Product Evolution & Guardrails
 
-Without initiating Phase 8 features, the architecture provides explicit boundaries for future growth:
-- **External Object Storage Adapter:** `StorageManager` encapsulates directory resolution and atomic persistence, enabling drop-in S3/Cloudflare R2 backup offloading in a future phase without changing routers.
-- **External APM & Error Monitoring:** [`backend/api/main.py`](file:///C:/Users/deepa/.gemini/antigravity/scratch/OpenDataLens/backend/api/main.py) retains dormant optional initialization hooks for `SENTRY_DSN` and `OTEL_EXPORTER_OTLP_ENDPOINT`.
-- **Versioned Backup Manifests:** `manifest.json` (`version: "1.0.0"`) and `telemetry_snapshot.json` (`schema_version: "1.0"`) validate schema versions upfront for backward-compatible future schema migrations.
+Building on the frozen Phase 7 security and disaster-recovery foundation:
+- **Bounded Session Memory & Concurrency:** `session_store.py` enforces an LRU cap (`MAX_ACTIVE_SESSIONS = 25`) with bounded undo/redo (`MAX_HISTORY_SNAPSHOTS = 8`), and ML training runs behind `threading.Semaphore(2)` to fit Render 512 MB memory limits.
+- **Threadpool Offloading & Streaming Limits:** Heavy tabular parsing, multi-format drift comparison, and `.odl` ZIP bundle import stream with chunked 25 MB caps (`HTTP 413`) and execute off the asyncio event loop via `run_in_threadpool`.
+- **Expanded Analytics, AI & ML Capabilities:** Ranked Automated Statistical Insights + Python `.py` cleaning pipeline export (`quality_analyzer.py`/`cleaner.py`), Box Plot & grouped `color_by` visualizations (`chart_engine.py`), Dummy sanity baselines + K-Means 2D PCA clustering + live inference + single-row perturbation XAI (`ml_studio.py`/`evaluator.py`), and WCAG 2.2 AA accessible dialogs/controls (`globals.css`, modals, Copilot).
+- **Future Extensibility:** [`backend/api/main.py`](file:///C:/Users/deepa/.gemini/antigravity/scratch/OpenDataLens/backend/api/main.py) retains optional hooks for `SENTRY_DSN` and `OTEL_EXPORTER_OTLP_ENDPOINT`, and `StorageManager` encapsulates directory resolution for S3/R2 integration.

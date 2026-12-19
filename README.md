@@ -4,8 +4,8 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-261%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-63%20Passed%20(100%25)-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-282%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-66%20Local%20%2B%209%20Mobile%20Passed-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
@@ -31,10 +31,10 @@
 | **Disaster Recovery & Storage Resilience** | `StorageManager` & `BackupManager` (`core/storage_manager.py`) | Fail-closed HMAC-SHA256 `.odlbkp.zip` signing (`OPENDATALENS_SECRET_KEY`), Zip-Slip/bomb defenses, transactional two-phase rollback restoration (projects, shares, audit logs, telemetry), truthful storage mount classification, and client multi-workspace JSON recovery. |
 | **Responsive Modern Navigation** | Streamlined 5-tab primary nav with "More" dropdown & drawer | 5 core destinations (`Dashboard`, `Explorer`, `Visualize`, `Quality`, `Reports`), child-route highlighting, unified options menu, and mobile drawer. |
 | **Multi-Format Ingestion** | `pandas`, `openpyxl`, `pypdf`, and offline AST SQL parser | Delimited text (.csv, .tsv, .txt), Excel (.xlsx, .xls), JSON (.json, .jsonl), PDF tabular lines (.pdf), and static SQL statements (.sql) up to 25 MB. |
-| **Data Quality & Cleaning Studio** | `core/cleaner.py` with 8-checkpoint memory bound | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic sorting, feature normalization, non-destructive preview, and named checkpoints. |
-| **Interactive Multi-Chart Studio** | Recharts & SVG responsive visualization engine (`/visualize`) | 8 chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, and 2D Correlation Heatmap) with offline rendering and SVG/PNG export. |
-| **Leak-Free Machine Learning** | Stratified K-Fold / K-Fold CV with `ColumnTransformer` | Zero data leakage: scalers and imputers are fit exclusively on training folds within `scikit-learn.pipeline.Pipeline` workflows. |
-| **Explainable AI (XAI)** | `sklearn.inspection.permutation_importance` on held-out split | Permutation Feature Importance, confusion matrix, and collinearity correlation disclosure. |
+| **Data Quality & Cleaning Studio** | `core/cleaner.py` & `core/quality_analyzer.py` | Missing value imputation, deduplication, type casting, outlier removal (IQR/Z-Score), deterministic sorting, text normalization, datetime extraction, rare-category grouping, ranked Statistical Insights (correlation vs causation), `.py` cleaning script export, and bounded 8-snapshot undo/redo. |
+| **Interactive Multi-Chart Studio** | Recharts & SVG responsive visualization engine (`/visualize`) | 9 chart architectures (Bar/Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, and 2D Correlation Heatmap) with saved presets, min/max & keyword filtering, and offline rendering. |
+| **Leak-Free Machine Learning** | Stratified K-Fold / K-Fold CV with `ColumnTransformer` | Zero data leakage with `DummyClassifier`/`DummyRegressor` sanity baselines, optional class balancing, pre-training guardrails, K-Means 2D PCA clustering, live What-If inference, and `Semaphore(2)` memory bounds. |
+| **Explainable AI (XAI)** | `sklearn.inspection.permutation_importance` & local perturbation | Permutation Feature Importance, native linear/tree feature mapping, single-row perturbation attribution, confusion matrix, ROC/PR metrics, and collinearity disclosure. |
 | **On-Demand Data Drift** | Two-sample Kolmogorov-Smirnov (`scipy.stats.ks_2samp`) & PSI | Population Stability Index (PSI), distribution shift charts, and categorical Total Variation Distance (TVD). |
 | **Multi-Format Dossier Export** | OpenPyXL multi-sheet workbooks & ReportLab `NumberedCanvas` PDF | 6-sheet Excel audit dossiers, executive publication-ready PDF reports, serialized `.joblib` model binaries, and portable `.odl` zip packages. |
 | **Cryptographic Sharing Engine** | URL tokens with optional SHA-256 password & TTL | Public read-only report view (`/share/[token]`), configurable expiration (24h/7d/30d/permanent), instant revocation, zero credential exposure. |
@@ -97,16 +97,16 @@ Workspace overview, active dataset summary, recent session metrics, and quick na
 Drag-and-drop ingestion of 9 formats, live schema and data type inference, search and streaming of public Hugging Face datasets, and instant mounting of 6 curated benchmarks.
 
 ### 3. Data Quality Studio (`/quality`)
-Comprehensive completeness scoring, duplicate detection, target correlation warnings, missing value imputation, outlier clipping, deterministic sorting, feature normalization, and 8-level undo/redo checkpoints.
+Comprehensive completeness & health scoring, duplicate detection, Pearson/Spearman/Cramér's V correlations, ranked Automated Statistical Insights, missing-value imputation, text normalization, datetime decomposition, rare-category grouping, outlier clipping, deterministic sorting, reproducible `.py` cleaning pipeline export, and bounded 8-snapshot undo/redo checkpoints.
 
 ### 4. Visual Analytics Studio (`/visualize`)
-8 interactive chart types (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, 2D Correlation Heatmap) with statistical aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.
+9 interactive chart types (Bar/Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, 2D Correlation Heatmap) with debounced server filters, saved chart presets (`IndexedDB`), and SVG/PNG exports. Works offline on cached records.
 
 ### 5. ML Studio (`/studio`)
-Automated model training (Random Forest, Gradient Boosting, Extra Trees, Logistic Regression, Ridge) with strict fold-isolated preprocessing, K-Fold cross validation, and downloadable `.joblib` model binaries.
+Automated model training (Random Forest, Gradient Boosting, Extra Trees, Logistic Regression, Ridge) paired with `DummyClassifier`/`DummyRegressor` sanity baselines, fold-isolated preprocessing, K-Fold cross-validation, K-Means 2D PCA clustering, live single-row inference, and downloadable `.joblib` model binaries.
 
 ### 6. Model Comparison (`/comparison`)
-Multi-model tournament scoreboard, cross-validation metric comparisons (Accuracy, ROC-AUC, F1, RMSE, R²), confusion matrices, and residual diagnostics.
+Multi-model tournament scoreboard, cross-validation metric comparisons (Accuracy, ROC-AUC, PR-AUC, F1, Log Loss, RMSE, R²), permutation + native weights XAI, single-row perturbation explainability, confusion matrices, and residual diagnostics.
 
 ### 7. Data Drift Monitor (`/drift`)
 On-demand statistical comparison between dataset partitions or an uploaded target file using the Population Stability Index (PSI), Kolmogorov-Smirnov test, and Total Variation Distance.
@@ -165,12 +165,12 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (261 Tests)
+### Backend Pytest Suite (282 Tests)
 ```bash
-python -m pytest -v
+python -m pytest tests/ -q
 ```
 ```text
-====================== 261 passed, 4 warnings in 61.74s =======================
+282 passed, 1 warning in 226.93s
 ```
 
 ### Non-Destructive Disaster Recovery Drill
@@ -178,7 +178,7 @@ python -m pytest -v
 python scripts/recovery_drill.py
 ```
 
-### Frontend Playwright Suites (63 Chromium Core Tests across 7 Suites + 9 Mobile Chrome DR Tests)
+### Frontend Playwright Suites (66 Chromium Local Tests across 7 Suites + 9 Mobile Chrome DR Tests + 3 Live Audit Tests)
 ```bash
 cd frontend
 
@@ -194,14 +194,17 @@ npx playwright test tests/offline-consistency.spec.ts --project=chromium
 # End-to-end integration flows (11 tests)
 npx playwright test tests/e2e.spec.ts --project=chromium
 
-# Live production user journey verification (3 tests)
-npx playwright test tests/live-audit.spec.ts --project=chromium
+# Phase 8 UX, RetroDock scoping, Explorer search/pagination & WCAG 2.2 AA accessibility (6 tests)
+npx playwright test tests/phase8-ux.spec.ts --project=chromium
 
 # Administrative monitoring & audit log portal (3 tests)
 npx playwright test tests/admin-monitoring.spec.ts --project=chromium
 
 # Storage durability, backup lifecycle, session key advisory & recovery controls (9 tests Chromium; 9 tests mobile-chrome)
 npx playwright test tests/disaster-recovery.spec.ts --project=chromium --project=mobile-chrome
+
+# Live production user journey verification against deployed URLs (3 tests)
+npx playwright test tests/live-audit.spec.ts --project=chromium
 ```
 
 ### Static Analysis, Dependency Security & Build Verification
@@ -211,7 +214,7 @@ npm audit --omit=dev  # 0 production vulnerabilities
 npm audit             # 0 total vulnerabilities (Next.js 16.5.2, React 19.3.1, PostCSS 8.5.35)
 npm run lint          # ESLint 9 flat config: 0 warnings, 0 errors
 npx tsc --noEmit      # 0 TypeScript type errors
-npm run build         # All 13 production routes compiled cleanly with Next.js 16.5.2 Turbopack
+npm run build         # All 12 app routes compiled cleanly with Next.js 16.5.2 Turbopack
 ```
 
 ---
@@ -237,10 +240,16 @@ For troubleshooting steps, maintenance checklists, and disaster recovery runbook
 
 ---
 
-## 9. Release Status & Recommended Phase 8 Roadmap
+## 9. Release Status & Evolution Summary
 
-- **Current Release State:** **Phase 7 COMPLETE & FROZEN (`1594022`) + Production Activation & Security Maintenance** (Upgraded to Next.js 16.5.2 / React 19.3.1 / PostCSS 8.5.35 with `0` `npm audit` vulnerabilities, strict independent `SESSION_SECRET` / `OPENDATALENS_SECRET_KEY` / `OPENDATALENS_ADMIN_KEY` isolation, and opt-in `age`-encrypted off-site backup readiness).
-- **Recommended Future Phase 8 Roadmap (Not Started):** Active off-host R2/S3 backup automation, external error telemetry opt-in (`SENTRY_DSN`), and managed persistent volume provisioning when moving beyond Render Free Tier.
+- **Phase 7 Baseline (`f312238`, Frozen):** Security hardening, Next.js 16.5.2 / React 19.3.1 upgrade, fail-closed `OPENDATALENS_SECRET_KEY` backups, truthful storage classification (`ephemeral_container` on Render Free Tier), telemetry/audit logging, and opt-in `age`-encrypted off-site backup readiness.
+- **Phase 8 Product Evolution (`feat/phase-8-product-evolution`, Phases 8.0–8.9 Complete):**
+  - Exploratory intelligence & cleaning (correlations, ranked statistical insights, 6 new cleaning operations, Python script export, paginated/threadpooled multi-format ingestion).
+  - Real BYOK + heuristic AI Copilot with safe Markdown table rendering, `byok_warning` transparency, OpenRouter support, and normalized tool aliases.
+  - Box Plot & grouped `color_by` charts, multi-format drift comparison, PDF/HTML embedded Matplotlib chart reports, and formula-safe Excel exports.
+  - Dummy sanity baselines, imbalance weighting, pre-training guardrails, K-Means + 2D PCA clustering, live What-If inference, and perturbation XAI.
+  - Saved project rename/duplicate/search, share link revocation, `/share/*` layout isolation, streamed 25 MB upload bounds, bounded 25-session LRU + `Semaphore(2)` training gate, and WCAG 2.2 AA accessibility upgrades.
+- **Operator-Pending Infrastructure Items (Separate from Code):** Enabling paid Render Persistent Disk verification (`OPENDATALENS_VERIFIED_PERSISTENT_STORAGE=true`), configuring independent `SESSION_SECRET` / `OPENDATALENS_SECRET_KEY` / `OPENDATALENS_ADMIN_KEY` if unconfigured in Render Dashboard, and completing an authenticated manual off-site R2/S3 backup upload + restore drill before enabling `ENABLE_OFFSITE_BACKUP`.
 
 ---
 

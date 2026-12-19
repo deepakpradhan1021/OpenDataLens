@@ -669,8 +669,9 @@ export default function StudioPage() {
                   return (
                     <button
                       type="button"
+                      role="checkbox"
+                      aria-checked={isChecked}
                       key={m.id}
-                      aria-pressed={isChecked}
                       onClick={() => toggleModel(m.id)}
                       className={`w-full text-left p-3.5 rounded-xl border cursor-pointer select-none transition-all flex items-start space-x-3 ${
                         isChecked

@@ -16,12 +16,11 @@ test.describe("Phase 8.1 UX, Onboarding, Responsive Header & Explorer Improvemen
     await expect(page.locator('[data-testid="onboarding-tour"]')).toHaveCount(0);
     await expect(page.getByText("Framework: Next.js 16 App Router")).toBeVisible();
     await expect(page.getByText(/Port 8000 \(Local Microservice\)/i)).toHaveCount(0);
+    expect(failed404s).toEqual([]);
 
     // Public share link also must not be hijacked by first-time tour
     await page.goto("/share/nonexistent_token_check");
     await expect(page.locator('[data-testid="onboarding-tour"]')).toHaveCount(0);
-
-    expect(failed404s).toEqual([]);
   });
 
   test("Onboarding tour auto-opens on /dashboard with initial focus on Next button", async ({ page }) => {
