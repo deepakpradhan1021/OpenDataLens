@@ -20,6 +20,8 @@ from core.project_store import (
     save_project,
     load_project,
     delete_project,
+    rename_project,
+    duplicate_project,
     export_project_bundle,
     import_project_bundle
 )
@@ -39,6 +41,17 @@ class LoadProjectRequest(BaseModel):
     session_id: str = Field(..., description="Target session ID to restore project into")
 
 
+class RenameProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+class DuplicateProjectRequest(BaseModel):
+    name: Optional[str] = None
+    session_id: Optional[str] = None
+
+
 def _handle_project_error(e: Exception):
     err_str = str(e)
     if "tampered" in err_str.lower() or "signature" in err_str.lower() or "untrusted" in err_str.lower():
@@ -49,6 +62,7 @@ def _handle_project_error(e: Exception):
 @router.get("")
 def get_all_projects(
     session_id: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, description="Optional case-insensitive project search filter"),
     x_session_id: Optional[str] = Header(None, alias="X-Session-ID")
 ):
     """
@@ -59,7 +73,7 @@ def get_all_projects(
     if not sid:
         return {"projects": []}
     try:
-        return {"projects": list_projects(session_id=sid)}
+        return {"projects": list_projects(session_id=sid, query=q)}
     except ValueError as e:
         _handle_project_error(e)
 
@@ -108,7 +122,44 @@ def get_project_details(
 
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found or access denied.")
-    return proj
+    safe_proj = {k: v for k, v in proj.items() if k != "owner_session_id"}
+    return safe_proj
+
+
+@router.patch("/{project_id}")
+def update_project_metadata(
+    project_id: str,
+    req: RenameProjectRequest,
+    session_id: Optional[str] = Query(None),
+    x_session_id: Optional[str] = Header(None, alias="X-Session-ID"),
+):
+    """Rename or update description of a saved project owned by caller session."""
+    sid = x_session_id or req.session_id or session_id
+    try:
+        updated = rename_project(project_id, name=req.name, description=req.description, session_id=sid)
+        return {"status": "success", "project": updated}
+    except ValueError as e:
+        if "not found" in str(e).lower() or "access denied" in str(e).lower():
+            raise HTTPException(status_code=404, detail=str(e))
+        _handle_project_error(e)
+
+
+@router.post("/{project_id}/duplicate")
+def clone_saved_project(
+    project_id: str,
+    req: Optional[DuplicateProjectRequest] = None,
+    session_id: Optional[str] = Query(None),
+    x_session_id: Optional[str] = Header(None, alias="X-Session-ID"),
+):
+    """Duplicate a saved project and its underlying dataset snapshot cleanly."""
+    sid = x_session_id or (req.session_id if req else None) or session_id
+    try:
+        cloned = duplicate_project(project_id, new_name=(req.name if req else None), session_id=sid)
+        return {"status": "success", "project": cloned}
+    except ValueError as e:
+        if "not found" in str(e).lower() or "access denied" in str(e).lower():
+            raise HTTPException(status_code=404, detail=str(e))
+        _handle_project_error(e)
 
 
 @router.post("/{project_id}/load")

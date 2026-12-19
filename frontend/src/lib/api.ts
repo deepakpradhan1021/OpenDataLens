@@ -809,9 +809,42 @@ export const api = {
   },
 
   // Saved Projects Engine
-  listProjects: async (sessionId?: string): Promise<{ projects: SavedProject[] }> => {
+  listProjects: async (sessionId?: string, query?: string): Promise<{ projects: SavedProject[] }> => {
     const sid = sessionId || getWorkspaceId();
-    const { data } = await apiClient.get(`/projects?session_id=${encodeURIComponent(sid)}`, {
+    const qParam = query && query.trim() ? `&q=${encodeURIComponent(query.trim())}` : "";
+    const { data } = await apiClient.get(`/projects?session_id=${encodeURIComponent(sid)}${qParam}`, {
+      headers: { "X-Session-ID": sid },
+    });
+    return data;
+  },
+
+  renameProject: async (
+    projectId: string,
+    name: string,
+    description?: string,
+    sessionId?: string
+  ): Promise<{ status: string; project: SavedProject }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.patch(`/projects/${projectId}`, {
+      name,
+      description,
+      session_id: sid,
+    }, {
+      headers: { "X-Session-ID": sid },
+    });
+    return data;
+  },
+
+  duplicateProject: async (
+    projectId: string,
+    name?: string,
+    sessionId?: string
+  ): Promise<{ status: string; project: SavedProject }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post(`/projects/${projectId}/duplicate`, {
+      name,
+      session_id: sid,
+    }, {
       headers: { "X-Session-ID": sid },
     });
     return data;

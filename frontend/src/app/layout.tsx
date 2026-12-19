@@ -3,10 +3,7 @@ import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
-import { Navigation } from "@/components/navigation";
-import { Footer } from "@/components/footer";
-import { CopilotWidget } from "@/components/copilot-widget";
-import { OnboardingTour } from "@/components/onboarding-tour";
+import { AppChrome } from "@/components/app-chrome";
 
 export const metadata: Metadata = {
   title: "OpenDataLens — AI-Powered Dataset Explorer & Automated ML Platform",
@@ -35,14 +32,14 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="font-sans antialiased bg-background text-foreground selection:bg-emerald-500 selection:text-white">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-emerald-600 focus:text-white focus:text-xs focus:font-semibold focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem={true}>
-          <div className="min-h-screen flex flex-col bg-background text-foreground transition-colors duration-200">
-            <Navigation />
-            <main className="flex-1 w-full">{children}</main>
-            <Footer />
-            <CopilotWidget />
-            <OnboardingTour />
-          </div>
+          <AppChrome>{children}</AppChrome>
         </ThemeProvider>
       </body>
     </html>

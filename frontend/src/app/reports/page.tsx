@@ -29,7 +29,9 @@ import {
   ChevronRight,
   ShieldCheck,
   AlertCircle,
-  Upload
+  Upload,
+  Search,
+  Edit3,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
 import { api, categorizeApiError } from "@/lib/api";
@@ -72,6 +74,13 @@ export default function ReportsPage() {
   const [projectDesc, setProjectDesc] = useState("");
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState("");
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [drawerNotice, setDrawerNotice] = useState<string | null>(null);
+  const [revokingShare, setRevokingShare] = useState(false);
 
   // Share State
   const [shareTitle, setShareTitle] = useState("");
@@ -174,31 +183,62 @@ export default function ReportsPage() {
         setSaveSuccessMsg("");
       }, 1200);
     } catch (err: any) {
-      alert("Failed to save project: " + (err.response?.data?.detail || err.message));
+      setExportError("Failed to save project: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsSavingProject(false);
     }
   };
 
   const handleRestoreProject = async (projectId: string) => {
-    if (!confirm("Restoring this project will overwrite the current active workspace. Proceed?")) return;
+    if (confirmRestoreId !== projectId) {
+      setConfirmRestoreId(projectId);
+      return;
+    }
     try {
+      setConfirmRestoreId(null);
       setLoading(true);
       await api.loadProject(projectId);
       window.location.reload();
     } catch (err: any) {
-      alert("Failed to restore project: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to restore project: " + (err.response?.data?.detail || err.message));
       setLoading(false);
     }
   };
 
   const handleDeleteProject = async (projectId: string) => {
-    if (!confirm("Are you sure you want to permanently delete this saved project?")) return;
+    if (confirmDeleteId !== projectId) {
+      setConfirmDeleteId(projectId);
+      return;
+    }
     try {
+      setConfirmDeleteId(null);
       await api.deleteProject(projectId);
       setProjectsList((prev) => prev.filter((p) => p.id !== projectId));
+      setDrawerNotice("Project deleted.");
     } catch (err: any) {
-      alert("Failed to delete project: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to delete project: " + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleRenameProject = async (projectId: string) => {
+    if (!editingProjectName.trim()) return;
+    try {
+      const res = await api.renameProject(projectId, editingProjectName.trim());
+      setProjectsList((prev) => prev.map((p) => (p.id === projectId ? { ...p, ...res.project } : p)));
+      setEditingProjectId(null);
+      setDrawerNotice(`Renamed project to "${res.project.name}".`);
+    } catch (err: any) {
+      setDrawerNotice("Rename failed: " + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleDuplicateProject = async (projectId: string) => {
+    try {
+      const res = await api.duplicateProject(projectId);
+      setProjectsList((prev) => [res.project, ...prev]);
+      setDrawerNotice(`Cloned project "${res.project.name}".`);
+    } catch (err: any) {
+      setDrawerNotice("Duplicate failed: " + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -209,12 +249,12 @@ export default function ReportsPage() {
       setLoading(true);
       const res = await api.importProjectBundle(file);
       if (res.status === "success") {
-        alert(`Project "${res.project?.name || "Bundle"}" imported successfully!`);
+        setDrawerNotice(`Project "${res.project?.name || "Bundle"}" imported successfully.`);
         const updated = await api.listProjects();
         setProjectsList(updated.projects || []);
       }
     } catch (err: any) {
-      alert("Failed to import project bundle: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to import project bundle: " + (err.response?.data?.detail || err.message));
     } finally {
       setLoading(false);
       e.target.value = "";
@@ -233,9 +273,24 @@ export default function ReportsPage() {
       });
       setGeneratedShare(res.share);
     } catch (err: any) {
-      alert("Failed to create share link: " + (err.response?.data?.detail || err.message));
+      setExportError("Failed to create share link: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsGeneratingShare(false);
+    }
+  };
+
+  const handleRevokeShare = async () => {
+    if (!generatedShare) return;
+    setRevokingShare(true);
+    try {
+      await api.revokeShare(generatedShare.token);
+      setGeneratedShare(null);
+      setShowShareModal(false);
+      setExportError(null);
+    } catch (err: any) {
+      setExportError("Failed to revoke share link: " + (err.response?.data?.detail || err.message));
+    } finally {
+      setRevokingShare(false);
     }
   };
 
@@ -874,8 +929,24 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Import Button */}
-            <div>
+            {/* Search & Import */}
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={projectSearch}
+                  onChange={(e) => setProjectSearch(e.target.value)}
+                  placeholder="Search saved projects..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-border bg-background text-xs text-foreground focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              {drawerNotice && (
+                <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs text-foreground flex items-center justify-between">
+                  <span>{drawerNotice}</span>
+                  <button type="button" onClick={() => setDrawerNotice(null)} className="text-[11px] underline ml-2">Dismiss</button>
+                </div>
+              )}
               <label
                 htmlFor="bundle-import-input"
                 className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-xs font-semibold cursor-pointer transition-colors shadow-sm"
@@ -892,21 +963,54 @@ export default function ReportsPage() {
               />
             </div>
 
-            {projectsList.length === 0 ? (
+            {projectsList.filter((p) => {
+              const q = projectSearch.trim().toLowerCase();
+              return !q || p.name.toLowerCase().includes(q) || (p.dataset_name || "").toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q);
+            }).length === 0 ? (
               <div className="py-12 text-center space-y-3">
                 <Bookmark className="w-8 h-8 text-muted-foreground mx-auto opacity-40" />
-                <p className="text-xs text-muted-foreground">No saved projects found in store.</p>
+                <p className="text-xs text-muted-foreground">No matching saved projects found in store.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {projectsList.map((p) => (
+                {projectsList
+                  .filter((p) => {
+                    const q = projectSearch.trim().toLowerCase();
+                    return !q || p.name.toLowerCase().includes(q) || (p.dataset_name || "").toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q);
+                  })
+                  .map((p) => (
                   <div
                     key={p.id}
                     className="p-4 rounded-xl border border-border bg-muted/20 space-y-3 hover:border-emerald-500/40 transition-all"
                   >
-                    <div className="flex items-start justify-between">
-                      <div className="space-y-0.5">
-                        <h4 className="font-semibold text-sm text-foreground">{p.name}</h4>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5 flex-1">
+                        {editingProjectId === p.id ? (
+                          <div className="flex items-center space-x-1.5">
+                            <input
+                              type="text"
+                              value={editingProjectName}
+                              onChange={(e) => setEditingProjectName(e.target.value)}
+                              className="flex-1 bg-background border border-emerald-500 rounded-lg px-2 py-1 text-xs text-foreground"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameProject(p.id)}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingProjectId(null)}
+                              className="px-2 py-1 rounded-lg border border-border text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <h4 className="font-semibold text-sm text-foreground">{p.name}</h4>
+                        )}
                         <p className="text-[11px] text-muted-foreground">{p.dataset_name} &bull; {p.total_rows.toLocaleString()} rows</p>
                       </div>
                       <span className="text-[10px] font-mono text-muted-foreground">
@@ -918,29 +1022,57 @@ export default function ReportsPage() {
                       <p className="text-xs text-muted-foreground line-clamp-2">{p.description}</p>
                     )}
 
-                    <div className="flex items-center justify-between pt-2 border-t border-border/60">
-                      <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           onClick={() => handleRestoreProject(p.id)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                            confirmRestoreId === p.id
+                              ? "bg-amber-600 hover:bg-amber-500 text-white"
+                              : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                          }`}
                         >
-                          Restore
+                          {confirmRestoreId === p.id ? "Confirm Restore?" : "Restore"}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDownloadWithSession(api.getProjectBundleUrl(p.id), `${p.name || p.id}.odl.zip`)}
-                          className="px-3 py-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-medium transition-colors"
+                          className="px-2.5 py-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-medium transition-colors"
                           title="Download .odl archive"
                         >
-                          Bundle (.odl)
+                          .odl
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProjectId(p.id);
+                            setEditingProjectName(p.name);
+                          }}
+                          className="p-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
+                          title="Rename project"
+                          aria-label={`Rename ${p.name}`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateProject(p.id)}
+                          className="p-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
+                          title="Duplicate project"
+                          aria-label={`Duplicate ${p.name}`}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
                         </button>
                       </div>
                       <button
                         onClick={() => handleDeleteProject(p.id)}
-                        className="p-1.5 text-muted-foreground hover:text-red-500 transition-colors"
+                        className={`p-1.5 rounded-lg transition-colors text-xs ${
+                          confirmDeleteId === p.id ? "bg-rose-600 text-white px-2 font-semibold" : "text-muted-foreground hover:text-red-500"
+                        }`}
                         title="Delete project"
+                        aria-label={`Delete ${p.name}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {confirmDeleteId === p.id ? "Confirm Delete?" : <Trash2 className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
@@ -1059,7 +1191,7 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                <div className="pt-2 text-center">
+                <div className="pt-2 flex items-center justify-between">
                   <Link
                     href={generatedShare.share_url}
                     target="_blank"
@@ -1068,6 +1200,15 @@ export default function ReportsPage() {
                     <span>Open Public View</span>
                     <ExternalLink className="w-3 h-3" />
                   </Link>
+                  <button
+                    type="button"
+                    disabled={revokingShare}
+                    onClick={handleRevokeShare}
+                    className="inline-flex items-center space-x-1 text-xs text-rose-600 dark:text-rose-400 hover:underline font-semibold disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{revokingShare ? "Revoking..." : "Revoke Link"}</span>
+                  </button>
                 </div>
               </div>
             )}
