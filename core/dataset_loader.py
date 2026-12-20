@@ -28,6 +28,38 @@ from core.config import (
 
 logger = logging.getLogger(__name__)
 
+MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB upload guardrail
+ALLOWED_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".jsonl", ".pdf", ".sql")
+
+
+def _deduplicate_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean column names, assign fallbacks for blank headers, and suffix duplicates uniquely."""
+    seen: Dict[str, int] = {}
+    clean_cols: List[str] = []
+    for idx, col in enumerate(df.columns):
+        base = str(col).strip() or f"col_{idx + 1}"
+        if base in seen:
+            seen[base] += 1
+            clean_cols.append(f"{base}_{seen[base]}")
+        else:
+            seen[base] = 0
+            clean_cols.append(base)
+    df.columns = clean_cols
+    return df
+
+
+def _flatten_unhashable_cells(df: pd.DataFrame) -> pd.DataFrame:
+    """Serialize list/dict cell values to JSON text so pandas nunique/duplicated never crash."""
+    import json
+    for col in df.columns:
+        if df[col].dtype == object:
+            has_nested = df[col].map(lambda v: isinstance(v, (list, dict, tuple, set))).any()
+            if has_nested:
+                df[col] = df[col].map(
+                    lambda v: json.dumps(v, default=str) if isinstance(v, (list, dict, tuple, set)) else v
+                )
+    return df
+
 
 def get_sample_datasets_list() -> List[Dict[str, Any]]:
     """Return the list of pre-configured curated benchmark datasets."""
@@ -186,8 +218,8 @@ def load_csv_dataset(
     if df.empty:
         raise ValueError("Parsed dataset has 0 rows.")
 
-    # Clean whitespace in column names
-    df.columns = [str(col).strip() for col in df.columns]
+    # Clean whitespace and deduplicate column names safely
+    df = _deduplicate_columns(df)
 
     metadata = {
         "id": filename.replace(".csv", "").lower(),
@@ -374,7 +406,9 @@ def load_excel_dataset(
 
         chosen_sheet = None
         df = pd.DataFrame()
-        if sheet_name and sheet_name in sheet_names:
+        if sheet_name:
+            if sheet_name not in sheet_names:
+                raise ValueError(f"Worksheet '{sheet_name}' not found. Available sheets: {', '.join(sheet_names)}")
             chosen_sheet = sheet_name
             df = pd.read_excel(excel_file, sheet_name=chosen_sheet, nrows=max_rows)
         else:
@@ -397,7 +431,7 @@ def load_excel_dataset(
     if df.empty:
         raise ValueError(f"Excel file '{filename}' contains 0 records or all sheets are empty.")
 
-    df.columns = [str(col).strip() for col in df.columns]
+    df = _deduplicate_columns(df)
     df = df.dropna(how="all").dropna(axis=1, how="all")
     if df.empty:
         raise ValueError(f"Excel file '{filename}' contains only empty/blank cells.")
@@ -510,7 +544,8 @@ def load_json_dataset(
     if df is None or df.empty:
         raise ValueError("Parsed JSON produced an empty dataset with 0 rows.")
 
-    df.columns = [str(col).strip() for col in df.columns]
+    df = _deduplicate_columns(df)
+    df = _flatten_unhashable_cells(df)
     metadata = {
         "id": filename.rsplit(".", 1)[0].lower(),
         "name": filename,
@@ -798,11 +833,47 @@ def load_sql_dataset(
             fields.append(("".join(buf).strip(), was_quoted))
         return fields
 
-    insert_pattern = re.compile(
-        r"INSERT\s+INTO\s+[`\"']?(\w+)[`\"']?\s*(?:\(([^)]+)\))?\s+VALUES\s*([\s\S]+?)(?:;|$)",
-        re.IGNORECASE
+    def _split_sql_statements(sql_text: str) -> List[str]:
+        stmts: List[str] = []
+        buf: List[str] = []
+        in_quote: Optional[str] = None
+        i = 0
+        while i < len(sql_text):
+            ch = sql_text[i]
+            if in_quote:
+                buf.append(ch)
+                if ch == in_quote:
+                    if i + 1 < len(sql_text) and sql_text[i + 1] == in_quote:
+                        buf.append(sql_text[i + 1])
+                        i += 1
+                    else:
+                        in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                    buf.append(ch)
+                elif ch == ";":
+                    stmt = "".join(buf).strip()
+                    if stmt:
+                        stmts.append(stmt)
+                    buf = []
+                else:
+                    buf.append(ch)
+            i += 1
+        tail = "".join(buf).strip()
+        if tail:
+            stmts.append(tail)
+        return stmts
+
+    insert_stmt_re = re.compile(
+        r"INSERT\s+INTO\s+[`\"']?(\w+)[`\"']?\s*(?:\(([^)]+)\))?\s+VALUES\s*([\s\S]+)$",
+        re.IGNORECASE,
     )
-    matches = insert_pattern.findall(raw_text)
+    matches = []
+    for stmt in _split_sql_statements(raw_text):
+        m = insert_stmt_re.search(stmt)
+        if m:
+            matches.append((m.group(1), m.group(2) or "", m.group(3)))
 
     records = []
     columns = None
@@ -867,6 +938,7 @@ def load_sql_dataset(
         columns = columns[:len(records[0])]
 
     df = pd.DataFrame(records[:max_rows] if max_rows else records, columns=columns)
+    df = _deduplicate_columns(df)
     metadata = {
         "id": filename.rsplit(".", 1)[0].lower(),
         "name": filename,

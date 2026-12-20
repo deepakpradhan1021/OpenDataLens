@@ -60,6 +60,17 @@ def _record_failed_attempt(token: str):
     """Record an invalid password attempt."""
     now = time.time()
     with _lock:
+        if len(_failed_attempts) >= 5000 and token not in _failed_attempts:
+            # Prune expired windows to prevent unbounded growth
+            expired_tokens = [
+                tok for tok, ts_list in _failed_attempts.items()
+                if not ts_list or (now - ts_list[-1]) >= LOCKOUT_WINDOW_SECONDS
+            ]
+            for tok in expired_tokens:
+                del _failed_attempts[tok]
+            if len(_failed_attempts) >= 5000:
+                oldest = next(iter(_failed_attempts))
+                del _failed_attempts[oldest]
         if token not in _failed_attempts:
             _failed_attempts[token] = []
         _failed_attempts[token].append(now)
@@ -207,7 +218,7 @@ def create_share_link(
             "feature_cols": [str(c) for c in ml_meta.get("feature_cols", [])],
             "leaderboard": leaderboard,
         },
-        "preview_records": preview_records if "preview" in sections else []
+        "preview_records": preview_records if ("preview" in sections or "sample" in sections) else []
     }
 
     from backend.api.security import verify_session_token
@@ -265,9 +276,10 @@ def get_shared_report(token: str, password: Optional[str] = None) -> Dict[str, A
             with open(file_path, "r", encoding="utf-8") as f:
                 record = json.load(f)
     except Exception as e:
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
         return {
             "status": "error",
-            "message": f"Failed to load shared report: {str(e)}"
+            "message": "Failed to load shared report." if is_prod else f"Failed to load shared report: {str(e)}"
         }
 
     # Check expiration
@@ -330,18 +342,20 @@ def revoke_share_link(token: str, session_id: Optional[str] = None) -> bool:
         if not os.path.exists(file_path):
             return False
 
-        if session_id:
-            from backend.api.security import verify_session_token
-            _, canonical_session = verify_session_token(session_id, strict=False)
-            target_id = canonical_session or session_id.strip()
-            try:
-                with open(file_path, "r", encoding="utf-8") as fp:
-                    record = json.load(fp)
-                owner = record.get("owner_session_id")
-                if owner and owner != target_id:
+        try:
+            with open(file_path, "r", encoding="utf-8") as fp:
+                record = json.load(fp)
+            owner = record.get("owner_session_id")
+            if owner:
+                if not session_id:
                     return False
-            except Exception:
-                return False
+                from backend.api.security import verify_session_token
+                _, canonical_session = verify_session_token(session_id, strict=False)
+                target_id = canonical_session or session_id.strip()
+                if owner != target_id:
+                    return False
+        except Exception:
+            return False
 
         _clear_failed_attempts(token)
         try:

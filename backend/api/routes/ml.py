@@ -4,6 +4,7 @@ Supports target candidate detection, asynchronous model training with K-Fold cro
 experiment run history tracking, and job status polling.
 """
 
+import os
 import time
 import uuid
 import secrets
@@ -97,6 +98,7 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
         trained_models_dict = {}
         evaluations_dict = {}
 
+        completed_names: List[str] = []
         total_models = len(req.selected_models)
         for i, model_key in enumerate(req.selected_models):
             # Check for cancellation before training each model architecture
@@ -161,6 +163,8 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
 
             trained_models_dict[model_key] = pipe
             evaluations_dict[model_key] = eval_res
+            completed_names.append(model_display_name)
+            store.update_job(job_id, completed_models=list(completed_names))
 
         # Check for cancellation before final write
         if not store.has_session(req.session_id):
@@ -215,7 +219,7 @@ def _async_train_worker(job_id: str, req: TrainModelsRequest):
         }
         store.record_experiment(req.session_id, exp_record)
 
-        store.update_job(job_id, status="completed", progress=100, current_model="Complete")
+        store.update_job(job_id, status="completed", progress=100, completed_models=list(completed_names), current_model="Complete")
 
     except Exception as exc:
         logger.exception(f"Training job {job_id} encountered an error: {exc}")
@@ -241,8 +245,9 @@ def start_model_training(req: TrainModelsRequest):
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset in session. Load a dataset first.")
 
-    # 1. Validate feature columns non-empty
-    if not req.feature_cols:
+    # 1. Validate & deduplicate feature columns (preserving order)
+    dedup_features = list(dict.fromkeys(req.feature_cols))
+    if not dedup_features:
         raise HTTPException(status_code=400, detail="Feature columns list cannot be empty.")
 
     # 2. Validate target column exists in dataframe
@@ -250,25 +255,42 @@ def start_model_training(req: TrainModelsRequest):
         raise HTTPException(status_code=400, detail=f"Target column '{req.target_col}' not found in dataset.")
 
     # 3. Validate target column is NEVER in feature columns (strict target leakage prevention)
-    if req.target_col in req.feature_cols:
+    if req.target_col in dedup_features:
         raise HTTPException(
             status_code=400,
             detail=f"Target column '{req.target_col}' cannot be included in feature columns (target leakage violation)."
         )
 
     # 4. Validate all feature columns actually exist in the dataframe
-    missing_features = [col for col in req.feature_cols if col not in df.columns]
+    missing_features = [col for col in dedup_features if col not in df.columns]
     if missing_features:
         raise HTTPException(
             status_code=400,
             detail=f"The following feature columns do not exist in the dataset: {missing_features}"
         )
 
-    # 5. Validate problem type
+    # 4b. Target cardinality & sample count checks
+    non_null_target = df[req.target_col].dropna()
+    if len(non_null_target) < 10:
+        raise HTTPException(status_code=400, detail="Target column requires at least 10 non-null observations for training.")
+    if non_null_target.nunique() < 2:
+        raise HTTPException(status_code=400, detail=f"Target column '{req.target_col}' must contain at least 2 distinct values.")
+
+    # 5. Validate problem type & target dtype compatibility
     if req.problem_type not in ["classification", "regression"]:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid problem type: '{req.problem_type}'. Supported types: 'classification', 'regression'."
+        )
+    if req.problem_type == "regression" and (not pd.api.types.is_numeric_dtype(df[req.target_col]) or pd.api.types.is_bool_dtype(df[req.target_col])):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Regression target column '{req.target_col}' must be numeric."
+        )
+    if req.problem_type == "classification" and non_null_target.nunique() > 50:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Classification target '{req.target_col}' has {non_null_target.nunique()} unique classes (max 50). Choose a discrete target or regression."
         )
 
     # 6. Validate selected models
@@ -283,8 +305,10 @@ def start_model_training(req: TrainModelsRequest):
             detail=f"Invalid model architectures for {req.problem_type}: {invalid_models}. Allowed: {list(allowed_models.keys())}"
         )
 
-    # 6b. Pre-training guardrails (drop constant columns if possible & surface warnings)
-    effective_features, feature_warnings = validate_training_features(df, req.feature_cols, req.target_col)
+    # 6b. Pre-training guardrails (drop constant/all-NaN columns cleanly & surface warnings)
+    effective_features, feature_warnings = validate_training_features(df, dedup_features, req.target_col)
+    if not effective_features:
+        raise HTTPException(status_code=400, detail="All selected feature columns are completely empty or zero-variance.")
     effective_req = req.model_copy(update={"feature_cols": effective_features})
 
     # 7. Generate a cryptographically strong unguessable job identifier
@@ -331,6 +355,8 @@ def get_job_status(
         job_id=job["job_id"],
         status=job["status"],
         progress=job["progress"],
+        completed_models=job.get("completed_models", []),
+        total_models=job.get("total_models", 0),
         current_model=job["current_model"],
         error=job["error"],
         completed_at=job.get("completed_at")
@@ -392,7 +418,10 @@ def cluster_dataset(req: ClusterRequest):
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Clustering failed: {str(exc)}")
+        logger.exception(f"Clustering failed: {exc}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        detail = "Clustering failed due to incompatible feature values." if is_prod else f"Clustering failed: {str(exc)}"
+        raise HTTPException(status_code=500, detail=detail)
 
 
 class PredictRequest(BaseModel):
@@ -404,7 +433,9 @@ class PredictRequest(BaseModel):
 @router.post("/predict")
 def predict_live(req: PredictRequest):
     """Run live single-row or batch inference against a fitted workspace ML pipeline."""
-    session = store.get_or_create_session(req.session_id)
+    session = store.get_session(req.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="No active workspace session found.")
     trained_models = session.get("trained_models", {})
     ml_meta = session.get("ml_meta", {})
     if not trained_models:
@@ -439,4 +470,7 @@ def predict_live(req: PredictRequest):
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Prediction inference failed: {str(exc)}")
+        logger.exception(f"Prediction inference failed: {exc}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        detail = "Prediction inference failed due to invalid input values." if is_prod else f"Prediction inference failed: {str(exc)}"
+        raise HTTPException(status_code=500, detail=detail)

@@ -108,7 +108,7 @@ def list_projects(session_id: Optional[str] = None, query: Optional[str] = None)
 
                     # Enforce session ownership filter
                     owner = data.get("owner_session_id")
-                    if owner and owner != target_session:
+                    if not owner or owner != target_session:
                         continue
 
                     # If project was created by a verified session, require verified signature to view
@@ -142,10 +142,17 @@ def list_projects(session_id: Optional[str] = None, query: Optional[str] = None)
     return projects
 
 
-def get_project(project_id: str, session_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Fetch project metadata, validating session ownership if provided."""
+def get_project(project_id: str, session_id: Optional[str] = None, require_owner: bool = True) -> Optional[Dict[str, Any]]:
+    """Fetch project metadata, strictly validating session ownership when require_owner=True."""
     _ensure_dir()
     _validate_project_id(project_id)
+
+    target_session = None
+    is_signed = False
+    if session_id:
+        target_session, is_signed = _resolve_session_ownership_id(session_id)
+    elif require_owner:
+        return None
 
     meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
     if not os.path.exists(meta_path):
@@ -160,8 +167,12 @@ def get_project(project_id: str, session_id: Optional[str] = None) -> Optional[D
 
     # Check ownership
     owner = data.get("owner_session_id")
-    if session_id:
-        target_session, is_signed = _resolve_session_ownership_id(session_id)
+    if require_owner:
+        if not owner or not target_session or owner != target_session:
+            return None
+        if data.get("is_verified_session") and not is_signed:
+            return None
+    elif session_id:
         if owner and owner != target_session:
             return None
         if data.get("is_verified_session") and not is_signed:
@@ -210,6 +221,23 @@ def save_project(
         dataset_meta["total_columns"] = int(len(df.columns))
         dataset_meta["columns"] = list(df.columns)
 
+    raw_ml_meta = session.get("ml_meta", {}) or {}
+    safe_ml_meta = {k: v for k, v in raw_ml_meta.items() if k not in ("X_train", "X_test", "y_test")}
+    raw_action_log = store.get_action_log(session_id)
+    if raw_action_log:
+        clean_history = [
+            {
+                "action": item.get("action_type", "Transformation"),
+                "column": (item.get("params") or {}).get("column") or (item.get("params") or {}).get("columns", "All"),
+                "params": item.get("params") or {},
+                "summary": item.get("summary", ""),
+                "timestamp": datetime.fromtimestamp(item["timestamp"]).isoformat() if isinstance(item.get("timestamp"), (int, float)) else str(item.get("timestamp", "")),
+            }
+            for item in raw_action_log
+        ]
+    else:
+        clean_history = session.get("clean_history") or store.get_history(session_id).get("history", [])
+
     project_payload = {
         "id": pid,
         "owner_session_id": target_session,
@@ -219,9 +247,9 @@ def save_project(
         "created_at": existing.get("created_at") if existing else now_iso,
         "updated_at": now_iso,
         "dataset_meta": dataset_meta,
-        "clean_history": session.get("clean_history") or store.get_history(session_id).get("history", []),
+        "clean_history": clean_history,
         "quality_analysis": session.get("quality_analysis"),
-        "ml_meta": session.get("ml_meta", {}),
+        "ml_meta": safe_ml_meta,
         "model_evaluations": session.get("model_evaluations", {}),
         "ai_history": session.get("ai_history", [])
     }

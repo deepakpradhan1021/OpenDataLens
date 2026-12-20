@@ -26,8 +26,10 @@ def calculate_psi(
     Calculate Population Stability Index (PSI) for continuous numeric distributions.
     PSI = sum((target_pct - ref_pct) * ln(target_pct / ref_pct))
     """
-    ref_clean = reference.dropna()
-    tgt_clean = target.dropna()
+    ref_num = pd.to_numeric(reference, errors="coerce")
+    tgt_num = pd.to_numeric(target, errors="coerce")
+    ref_clean = ref_num[np.isfinite(ref_num)]
+    tgt_clean = tgt_num[np.isfinite(tgt_num)]
 
     if len(ref_clean) < 10 or len(tgt_clean) < 10:
         return 0.0
@@ -38,6 +40,10 @@ def calculate_psi(
             return 0.0
         return 1.0
 
+    # Low-cardinality discrete numeric (e.g. 0/1 flags): split cleanly via categorical PSI
+    if ref_clean.nunique() <= 5 and tgt_clean.nunique() <= 5:
+        return calculate_categorical_drift(ref_clean.astype(str), tgt_clean.astype(str))["psi"]
+
     # Quantile bins based on reference distribution
     quantiles = np.linspace(0, 1, num_bins + 1)
     bin_edges = np.percentile(ref_clean, quantiles * 100)
@@ -45,10 +51,13 @@ def calculate_psi(
 
     if len(bin_edges) < 2:
         return 0.0
-
-    # Extend edges to capture out-of-range target values safely
-    bin_edges[0] = -np.inf
-    bin_edges[-1] = np.inf
+    if len(bin_edges) == 2:
+        mid = float(bin_edges[0] + bin_edges[1]) / 2.0
+        bin_edges = np.array([-np.inf, mid, np.inf], dtype=float)
+    else:
+        # Preserve inner edges while extending outer bounds safely
+        bin_edges[0] = -np.inf
+        bin_edges[-1] = np.inf
 
     ref_counts, _ = np.histogram(ref_clean, bins=bin_edges)
     tgt_counts, _ = np.histogram(tgt_clean, bins=bin_edges)
@@ -66,8 +75,10 @@ def calculate_ks_test(reference: pd.Series, target: pd.Series) -> Dict[str, floa
     Two-sample Kolmogorov-Smirnov test for continuous distributions.
     Returns test statistic (maximum distance between CDFs) and asymptotic p-value.
     """
-    ref_clean = reference.dropna()
-    tgt_clean = target.dropna()
+    ref_num = pd.to_numeric(reference, errors="coerce")
+    tgt_num = pd.to_numeric(target, errors="coerce")
+    ref_clean = ref_num[np.isfinite(ref_num)]
+    tgt_clean = tgt_num[np.isfinite(tgt_num)]
 
     if len(ref_clean) < 5 or len(tgt_clean) < 5:
         return {"statistic": 0.0, "p_value": 1.0}
@@ -184,8 +195,8 @@ def detect_dataset_drift(
                 "diff_pct": missing_diff
             }
 
-        r_is_num = pd.api.types.is_numeric_dtype(r_col)
-        t_is_num = pd.api.types.is_numeric_dtype(t_col)
+        r_is_num = pd.api.types.is_numeric_dtype(r_col) and not pd.api.types.is_bool_dtype(r_col)
+        t_is_num = pd.api.types.is_numeric_dtype(t_col) and not pd.api.types.is_bool_dtype(t_col)
 
         # Detect data type / schema mismatch
         if r_is_num != t_is_num:
@@ -228,10 +239,14 @@ def detect_dataset_drift(
             psi = calculate_psi(r_col, t_col)
             ks = calculate_ks_test(r_col, t_col)
 
-            ref_mean = float(round(r_col.mean(), 3)) if not r_col.dropna().empty else 0.0
-            tgt_mean = float(round(t_col.mean(), 3)) if not t_col.dropna().empty else 0.0
-            ref_std = float(round(r_col.std(), 3)) if len(r_col.dropna()) > 1 else 0.0
-            tgt_std = float(round(t_col.std(), 3)) if len(t_col.dropna()) > 1 else 0.0
+            r_fin = pd.to_numeric(r_col, errors="coerce")
+            t_fin = pd.to_numeric(t_col, errors="coerce")
+            r_fin = r_fin[np.isfinite(r_fin)]
+            t_fin = t_fin[np.isfinite(t_fin)]
+            ref_mean = float(round(r_fin.mean(), 3)) if not r_fin.empty else 0.0
+            tgt_mean = float(round(t_fin.mean(), 3)) if not t_fin.empty else 0.0
+            ref_std = float(round(r_fin.std(), 3)) if len(r_fin) > 1 else 0.0
+            tgt_std = float(round(t_fin.std(), 3)) if len(t_fin) > 1 else 0.0
 
             if psi >= PSI_WARNING_THRESHOLD:
                 status = "drifted"

@@ -33,10 +33,10 @@ class ExplainSampleRequest(BaseModel):
 
 @router.get("/comparison", response_model=ModelComparisonResponse)
 def get_comparison(session_id: str = "default", allow_empty: bool = False):
-    session = store.get_or_create_session(session_id)
-    comp_df = session.get("comparison_df")
-    eval_dict = session.get("model_evaluations")
-    ml_meta = session.get("ml_meta", {})
+    session = store.get_session(session_id) if allow_empty else store.get_or_create_session(session_id)
+    comp_df = session.get("comparison_df") if session else None
+    eval_dict = session.get("model_evaluations") if session else None
+    ml_meta = session.get("ml_meta", {}) if session else {}
     problem_type = ml_meta.get("problem_type", "classification")
 
     if comp_df is None or not eval_dict:
@@ -48,6 +48,7 @@ def get_comparison(session_id: str = "default", allow_empty: bool = False):
                     "champion": None,
                     "scoreboard": [],
                     "available_models": [],
+                    "available_model_keys": [],
                 },
                 status_code=200,
             )
@@ -61,18 +62,22 @@ def get_comparison(session_id: str = "default", allow_empty: bool = False):
 
     scoreboard = comp_df.to_dict(orient="records")
     available_models = [ev.get("model_name", k) for k, ev in eval_dict.items()]
+    available_model_keys = list(eval_dict.keys())
 
     return ModelComparisonResponse(
         problem_type=problem_type,
         champion=champion,
         scoreboard=scoreboard,
-        available_models=available_models
+        available_models=available_models,
+        available_model_keys=available_model_keys,
     )
 
 
 @router.get("/diagnostics/{model_key}", response_model=ModelDiagnosticsResponse)
 def get_model_diagnostics(model_key: str, session_id: str = "default"):
-    session = store.get_or_create_session(session_id)
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="No active evaluation session found.")
     eval_dict = session.get("model_evaluations", {})
     ml_meta = session.get("ml_meta", {})
     problem_type = ml_meta.get("problem_type", "classification")
@@ -116,7 +121,12 @@ def get_explainability(
     Generate Explainable AI insights (Permutation Importance and native weights)
     for the champion model or specified architecture.
     """
-    session = store.get_or_create_session(session_id)
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No trained models available in this session. Train models in ML Studio first."
+        )
     trained_models = session.get("trained_models", {})
     ml_meta = session.get("ml_meta", {})
     comp_df = session.get("comparison_df")
@@ -135,11 +145,16 @@ def get_explainability(
     if X_test is None or y_test is None:
         raise HTTPException(status_code=400, detail="Test evaluation partition missing from session.")
 
-    # Match target model key
+    # Match target model key (supports either model_key or display model_name)
+    eval_dict = session.get("model_evaluations", {})
     target_key = model_key
+    if target_key and target_key not in trained_models:
+        for k, v in eval_dict.items():
+            if v.get("model_name") == target_key and k in trained_models:
+                target_key = k
+                break
     if not target_key:
         best_name, _, _ = get_best_model_summary(comp_df, problem_type=problem_type)
-        eval_dict = session.get("model_evaluations", {})
         for k, v in eval_dict.items():
             if v.get("model_name") == best_name:
                 target_key = k
@@ -154,7 +169,11 @@ def get_explainability(
             detail=f"Model '{target_key}' not found in trained models. Available: {list(trained_models.keys())}"
         )
 
-    display_name = session.get("model_evaluations", {}).get(target_key, {}).get("model_name", target_key)
+    display_name = eval_dict.get(target_key, {}).get("model_name", target_key)
+    cache = session.setdefault("explainability_cache", {})
+    if target_key in cache:
+        return cache[target_key]
+
     explain_data = compute_model_explainability(
         pipeline=pipeline,
         X_test=X_test,
@@ -165,6 +184,7 @@ def get_explainability(
     explain_data["model_key"] = target_key
     explain_data["model_name"] = display_name
     explain_data["available_models"] = list(trained_models.keys())
+    cache[target_key] = explain_data
 
     return explain_data
 
@@ -174,7 +194,9 @@ def explain_sample_prediction(req: ExplainSampleRequest):
     """
     Inspect local feature impacts for a specific test sample index.
     """
-    session = store.get_or_create_session(req.session_id)
+    session = store.get_session(req.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="No trained models or test dataset in session.")
     trained_models = session.get("trained_models", {})
     ml_meta = session.get("ml_meta", {})
     X_test = ml_meta.get("X_test")
@@ -183,6 +205,11 @@ def explain_sample_prediction(req: ExplainSampleRequest):
         raise HTTPException(status_code=404, detail="No trained models or test dataset in session.")
 
     target_key = req.model_key or list(trained_models.keys())[0]
+    if target_key not in trained_models:
+        for k, v in (session.get("model_evaluations") or {}).items():
+            if v.get("model_name") == target_key and k in trained_models:
+                target_key = k
+                break
     pipeline = trained_models.get(target_key)
     if not pipeline:
         raise HTTPException(status_code=404, detail=f"Model '{target_key}' not found.")

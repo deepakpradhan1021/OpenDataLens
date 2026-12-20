@@ -130,7 +130,7 @@ class StructuredJsonFormatter(logging.Formatter):
             log_entry["exception"] = {
                 "type": record.exc_info[0].__name__ if record.exc_info[0] else "Exception",
                 "message": sanitize_message_text(str(record.exc_info[1])),
-                "traceback": self.formatException(record.exc_info),
+                "traceback": sanitize_message_text(self.formatException(record.exc_info)),
             }
 
         # Extra safe metadata

@@ -160,8 +160,21 @@ def build_preprocessor(
     - Numerical: Median imputation + Scaler
     - Categorical: Most frequent imputation + OneHotEncoder with handle_unknown='ignore'
     """
-    num_cols = X_train.select_dtypes(include=[np.number]).columns.tolist()
-    cat_cols = [c for c in X_train.columns if c not in num_cols]
+    def _sanitize_feature_frame(X_in: pd.DataFrame) -> pd.DataFrame:
+        X_clean = X_in.copy()
+        for col in X_clean.columns:
+            dt_name = str(X_clean[col].dtype)
+            if dt_name in ("Int64", "Float64", "UInt64", "Int32", "Float32") or dt_name.startswith(("Int", "UInt", "Float")):
+                X_clean[col] = pd.to_numeric(X_clean[col], errors="coerce").astype(float)
+            elif dt_name == "boolean" or pd.api.types.is_bool_dtype(X_clean[col]):
+                X_clean[col] = X_clean[col].astype(object).where(X_clean[col].notna(), np.nan)
+            elif isinstance(X_clean[col].dtype, pd.CategoricalDtype) or dt_name == "string" or X_clean[col].dtype == object:
+                X_clean[col] = X_clean[col].astype(object).map(lambda v: np.nan if pd.isna(v) else str(v))
+        return X_clean
+
+    X_norm = _sanitize_feature_frame(X_train)
+    num_cols = [c for c in X_norm.select_dtypes(include=[np.number]).columns.tolist() if not pd.api.types.is_bool_dtype(X_norm[c])]
+    cat_cols = [c for c in X_norm.columns if c not in num_cols]
 
     # Select numerical scaler
     if scaler_type == "robust":
@@ -237,6 +250,20 @@ def get_model_estimator(
             raise ValueError(f"Unknown regression model: '{model_name}'. Available: {list(REGRESSION_MODELS.keys())}")
 
 
+def _sanitize_ml_inputs(X: pd.DataFrame) -> pd.DataFrame:
+    X_clean = X.copy()
+    for col in X_clean.columns:
+        dt_name = str(X_clean[col].dtype)
+        if pd.api.types.is_bool_dtype(X_clean[col]) or dt_name == "boolean":
+            X_clean[col] = X_clean[col].astype(object).map(lambda v: np.nan if pd.isna(v) else str(v))
+        elif pd.api.types.is_numeric_dtype(X_clean[col]):
+            arr = pd.to_numeric(X_clean[col], errors="coerce").astype(float)
+            X_clean[col] = arr.replace([np.inf, -np.inf], np.nan)
+        else:
+            X_clean[col] = X_clean[col].astype(object).map(lambda v: np.nan if pd.isna(v) else str(v))
+    return X_clean
+
+
 def train_model_pipeline(
     model_name: str,
     problem_type: str,
@@ -251,8 +278,11 @@ def train_model_pipeline(
     Pipeline = Preprocessor (fitted strictly on X_train) -> Estimator
     Returns the fitted pipeline and elapsed training time in seconds.
     """
-    preprocessor = build_preprocessor(X_train, scaler_type=scaler_type)
+    X_safe = _sanitize_ml_inputs(X_train)
+    preprocessor = build_preprocessor(X_safe, scaler_type=scaler_type)
     estimator = get_model_estimator(model_name, problem_type=problem_type, random_state=random_state, balanced=balanced)
+    if model_name == "k_nearest_neighbors" and hasattr(estimator, "n_neighbors"):
+        estimator.n_neighbors = max(1, min(int(estimator.n_neighbors), len(X_safe)))
 
     full_pipeline = Pipeline([
         ("preprocessor", preprocessor),
@@ -260,7 +290,7 @@ def train_model_pipeline(
     ])
 
     start_time = time.perf_counter()
-    full_pipeline.fit(X_train, y_train)
+    full_pipeline.fit(X_safe, y_train)
     fit_time = round(time.perf_counter() - start_time, 4)
 
     return full_pipeline, fit_time
@@ -341,10 +371,9 @@ def validate_training_features(
     effective_features = [c for c in feature_cols if c not in constant_cols]
     if constant_cols:
         if effective_features:
-            warnings.append(f"Auto-excluded constant zero-variance column(s): {', '.join(constant_cols)}.")
+            warnings.append(f"Auto-excluded constant or empty column(s): {', '.join(constant_cols)}.")
         else:
-            effective_features = list(feature_cols)
-            warnings.append("All selected features have zero variance.")
+            warnings.append("All selected features have zero variance or contain only missing values.")
 
     n_rows = max(len(df), 1)
     id_kws = ("id", "uuid", "guid", "index", "key")

@@ -107,9 +107,13 @@ def get_column_distribution(
     if s.empty:
         return {"type": "empty", "column": column, "data": []}
 
-    if pd.api.types.is_numeric_dtype(s):
-        # Generate histogram bins
-        counts, bin_edges = np.histogram(s, bins=min(20, max(5, s.nunique())))
+    if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
+        num_s = pd.to_numeric(s, errors="coerce")
+        fin_s = num_s[np.isfinite(num_s)]
+        if fin_s.empty:
+            return {"type": "empty", "column": column, "data": []}
+        # Generate histogram bins safely on finite values
+        counts, bin_edges = np.histogram(fin_s, bins=min(20, max(5, fin_s.nunique())))
         bins_data = []
         for i in range(len(counts)):
             bins_data.append({
@@ -121,10 +125,10 @@ def get_column_distribution(
         return {
             "type": "numeric",
             "column": column,
-            "min": round(float(s.min()), 2),
-            "max": round(float(s.max()), 2),
-            "mean": round(float(s.mean()), 2),
-            "median": round(float(s.median()), 2),
+            "min": round(float(fin_s.min()), 2),
+            "max": round(float(fin_s.max()), 2),
+            "mean": round(float(fin_s.mean()), 2),
+            "median": round(float(fin_s.median()), 2),
             "bins": bins_data
         }
     else:
@@ -186,9 +190,9 @@ def undo_clean(req: UndoRedoRequest):
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset found after undo.")
 
-    analysis = analyze_data_quality(df)
-    store.set_quality_analysis(req.session_id, analysis)
     meta = store.get_metadata(req.session_id) or {}
+    analysis = analyze_data_quality(df, target_col=meta.get("suggested_target"))
+    store.set_quality_analysis(req.session_id, analysis)
     preview = build_preview_response(df, meta, req.session_id)
 
     return CleanActionResponse(
@@ -213,9 +217,9 @@ def redo_clean(req: UndoRedoRequest):
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset found after redo.")
 
-    analysis = analyze_data_quality(df)
-    store.set_quality_analysis(req.session_id, analysis)
     meta = store.get_metadata(req.session_id) or {}
+    analysis = analyze_data_quality(df, target_col=meta.get("suggested_target"))
+    store.set_quality_analysis(req.session_id, analysis)
     preview = build_preview_response(df, meta, req.session_id)
 
     return CleanActionResponse(

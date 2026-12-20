@@ -51,9 +51,26 @@ def build_preview_response(df: pd.DataFrame, meta: dict, session_id: str, limit:
             sample_value=sample_val
         ))
 
-    # Clean records for JSON compliance (replace NaN, Infinity with None)
-    clean_sample = df.head(limit).replace({np.nan: None, np.inf: None, -np.inf: None})
-    records = clean_sample.to_dict(orient="records")
+    # Clean records for JSON compliance (replace NaN, pd.NA, pd.NaT, Infinity with None and unwrap numpy scalars)
+    raw_records = df.head(limit).to_dict(orient="records")
+    records = []
+    for row in raw_records:
+        clean_row = {}
+        for k, v in row.items():
+            if isinstance(v, (list, dict, tuple, set)):
+                clean_row[str(k)] = str(v)
+            elif pd.isna(v):
+                clean_row[str(k)] = None
+            elif isinstance(v, (float, np.floating)) and not np.isfinite(float(v)):
+                clean_row[str(k)] = None
+            elif hasattr(v, "item") and not isinstance(v, (bytes, bytearray, str)):
+                val = v.item()
+                clean_row[str(k)] = None if (isinstance(val, float) and not np.isfinite(val)) else val
+            elif isinstance(v, pd.Timestamp):
+                clean_row[str(k)] = v.isoformat()
+            else:
+                clean_row[str(k)] = v
+        records.append(clean_row)
 
     memory_bytes = int(df.memory_usage(deep=True).sum())
     memory_mb = round(memory_bytes / (1024 * 1024), 2)
@@ -88,9 +105,9 @@ async def load_curated(req: LoadCuratedRequest):
             headers={"Retry-After": "30"},
         )
     try:
-        df, meta = load_curated_dataset(req.dataset_id)
+        df, meta = await run_in_threadpool(load_curated_dataset, req.dataset_id)
         store.set_dataset(req.session_id, df, meta)
-        analysis = analyze_data_quality(df)
+        analysis = await run_in_threadpool(analyze_data_quality, df, meta.get("suggested_target"))
         store.set_quality_analysis(req.session_id, analysis)
         return _build_preview_response(df, meta, req.session_id)
     except Exception as e:
@@ -103,11 +120,13 @@ def search_hf(query: str = "tabular", limit: int = 9):
         results = search_hf_datasets(query=query, limit=limit)
         return [HFDatasetCard(**r) for r in results]
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to query Hugging Face API: {str(e)}")
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        detail = "Failed to query Hugging Face dataset catalog." if is_prod else f"Failed to query Hugging Face API: {str(e)}"
+        raise HTTPException(status_code=500, detail=detail)
 
 
 @router.post("/load-hf", response_model=DatasetPreviewResponse)
-def load_hf(req: LoadHFRequest):
+async def load_hf(req: LoadHFRequest):
     if telemetry_collector.is_memory_critical():
         telemetry_collector.record_event("dataset_processing_failures")
         raise HTTPException(
@@ -116,13 +135,14 @@ def load_hf(req: LoadHFRequest):
             headers={"Retry-After": "30"},
         )
     try:
-        df, meta = load_hf_dataset_via_api(
-            dataset_name=req.dataset_name,
-            split=req.split,
-            max_rows=req.max_rows
+        df, meta = await run_in_threadpool(
+            load_hf_dataset_via_api,
+            req.dataset_name,
+            req.split,
+            req.max_rows,
         )
         store.set_dataset(req.session_id, df, meta)
-        analysis = analyze_data_quality(df)
+        analysis = await run_in_threadpool(analyze_data_quality, df, meta.get("suggested_target"))
         store.set_quality_analysis(req.session_id, analysis)
         return _build_preview_response(df, meta, req.session_id)
     except Exception as e:
@@ -247,7 +267,7 @@ def clear_workspace(session_id: str = Query("default")):
 
 
 @router.get("/active", response_model=DatasetPreviewResponse)
-def get_active_dataset(session_id: str = "default", limit: int = 50, allow_empty: bool = False):
+def get_active_dataset(session_id: str = "default", limit: int = Query(50, ge=1, le=500), allow_empty: bool = False):
     df = store.get_dataset(session_id)
     meta = store.get_metadata(session_id)
     if df is None or meta is None:

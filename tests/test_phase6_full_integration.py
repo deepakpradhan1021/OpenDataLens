@@ -261,7 +261,7 @@ def test_iris_classification_copilot_projects_and_sharing():
     assert good_res.json()["status"] in ["active", "success"]
 
     # Revoke share
-    rev_res = client.delete(f"/api/share/{share_token}")
+    rev_res = client.delete(f"/api/share/{share_token}?session_id={session_id}")
     assert rev_res.status_code == 200
     after_rev = client.post(
         f"/api/share/{share_token}/unlock",

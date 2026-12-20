@@ -160,6 +160,8 @@ class JobStatusResponse(BaseModel):
     job_id: str
     status: str  # pending, running, completed, failed
     progress: int  # 0 to 100
+    completed_models: List[str] = []
+    total_models: int = 0
     current_model: str
     error: Optional[str] = None
     completed_at: Optional[float] = None
@@ -184,6 +186,7 @@ class ModelComparisonResponse(BaseModel):
     champion: ChampionModelInfo
     scoreboard: List[Dict[str, Any]]
     available_models: List[str]
+    available_model_keys: List[str] = []
 
 
 class ModelDiagnosticsResponse(BaseModel):

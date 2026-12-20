@@ -6,6 +6,7 @@ Credentials remain exclusively on backend; user keys are held only in-memory per
 
 import os
 import logging
+import threading
 from typing import Dict, Any, Optional, List
 import httpx
 
@@ -161,8 +162,16 @@ class AIProviderManager:
     def __init__(self):
         self._env_snapshot: tuple[str, str, str, str] = ("", "", "", "")
         self.providers: Dict[str, AIProvider] = {}
-        self.last_byok_error: Optional[str] = None
+        self._thread_state = threading.local()
         self._load_environment_providers()
+
+    @property
+    def last_byok_error(self) -> Optional[str]:
+        return getattr(self._thread_state, "last_byok_error", None)
+
+    @last_byok_error.setter
+    def last_byok_error(self, value: Optional[str]) -> None:
+        self._thread_state.last_byok_error = value
 
     def _current_env_tuple(self) -> tuple[str, str, str, str]:
         return (

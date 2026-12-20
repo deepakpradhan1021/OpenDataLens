@@ -107,7 +107,8 @@ def detect_outliers_iqr(df: pd.DataFrame, numeric_cols: List[str]) -> Dict[str, 
     n_rows = len(df)
 
     for col in numeric_cols:
-        series = df[col].dropna()
+        series = pd.to_numeric(df[col], errors="coerce")
+        series = series[np.isfinite(series)]
         if len(series) < 8:
             continue
 

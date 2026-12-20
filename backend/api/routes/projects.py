@@ -29,6 +29,7 @@ from core.project_store import (
     import_project_bundle
 )
 from core.audit_logger import audit_logger, AuditEventType
+from backend.api.security import safe_content_disposition
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -118,6 +119,8 @@ def get_project_details(
 ):
     """Get project metadata if owned by caller session."""
     sid = x_session_id or session_id
+    if not sid:
+        raise HTTPException(status_code=401, detail="Session identity required.")
     try:
         proj = get_project(project_id, session_id=sid)
     except ValueError as e:
@@ -138,6 +141,8 @@ def update_project_metadata(
 ):
     """Rename or update description of a saved project owned by caller session."""
     sid = x_session_id or req.session_id or session_id
+    if not sid:
+        raise HTTPException(status_code=401, detail="Session identity required.")
     try:
         updated = rename_project(project_id, name=req.name, description=req.description, session_id=sid)
         return {"status": "success", "project": updated}
@@ -156,6 +161,8 @@ def clone_saved_project(
 ):
     """Duplicate a saved project and its underlying dataset snapshot cleanly."""
     sid = x_session_id or (req.session_id if req else None) or session_id
+    if not sid:
+        raise HTTPException(status_code=401, detail="Session identity required.")
     try:
         cloned = duplicate_project(project_id, new_name=(req.name if req else None), session_id=sid)
         return {"status": "success", "project": cloned}
@@ -190,6 +197,8 @@ def remove_project(
 ):
     """Delete a saved project after verifying session ownership."""
     sid = x_session_id or session_id
+    if not sid:
+        raise HTTPException(status_code=401, detail="Session identity required.")
     try:
         success = delete_project(project_id, session_id=sid)
     except ValueError as e:
@@ -216,12 +225,14 @@ def download_bundle(
 ):
     """Download project archive (.odl) after ownership verification."""
     sid = x_session_id or session_id
+    if not sid:
+        raise HTTPException(status_code=401, detail="Session identity required.")
     try:
         bundle_bytes = export_project_bundle(project_id, session_id=sid)
         return StreamingResponse(
             io.BytesIO(bundle_bytes),
             media_type="application/zip",
-            headers={"Content-Disposition": f"attachment; filename=project_{project_id[:8]}.odl"}
+            headers={"Content-Disposition": safe_content_disposition("project", project_id[:8], ".odl")}
         )
     except ValueError as e:
         if "not found" in str(e).lower() or "access denied" in str(e).lower():

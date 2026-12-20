@@ -27,6 +27,9 @@ def detect_column_semantic_type(series: pd.Series) -> str:
                 pass
         return "categorical"
 
+    if pd.api.types.is_bool_dtype(series):
+        return "categorical"
+
     if pd.api.types.is_numeric_dtype(series):
         unique_cnt = series.nunique()
         if unique_cnt <= 15 and pd.api.types.is_integer_dtype(series):
@@ -72,6 +75,16 @@ def compute_chart_data(
             "total_rows": len(df)
         }
 
+    if y_col and y_col not in df.columns:
+        return {
+            "chart_type": chart_type,
+            "x_col": x_col,
+            "y_col": y_col,
+            "data": [],
+            "insights": {"error": f"Y-axis column '{y_col}' does not exist in dataset."},
+            "total_rows": len(df)
+        }
+
     # Clean working copy
     work_df = df.copy()
 
@@ -84,7 +97,11 @@ def compute_chart_data(
         kw = filter_keyword.strip().lower()
         work_df = work_df[work_df[x_col].astype(str).str.lower().str.contains(kw, regex=False, na=False)]
 
-    filter_target_col = y_col if (y_col and y_col in work_df.columns) else (x_col if pd.api.types.is_numeric_dtype(work_df[x_col]) else None)
+    filter_target_col = None
+    if y_col and y_col in work_df.columns and pd.api.types.is_numeric_dtype(work_df[y_col]) and not pd.api.types.is_bool_dtype(work_df[y_col]):
+        filter_target_col = y_col
+    elif pd.api.types.is_numeric_dtype(work_df[x_col]) and not pd.api.types.is_bool_dtype(work_df[x_col]):
+        filter_target_col = x_col
     if filter_min is not None and filter_target_col:
         num_s = pd.to_numeric(work_df[filter_target_col], errors="coerce")
         work_df = work_df[num_s >= filter_min]
@@ -108,7 +125,8 @@ def compute_chart_data(
 
     # --- 1. HISTOGRAM ---
     if chart_type == "histogram":
-        s = pd.to_numeric(work_df[x_col], errors="coerce").dropna()
+        s_raw = pd.to_numeric(work_df[x_col], errors="coerce")
+        s = s_raw[np.isfinite(s_raw)]
         if len(s) == 0:
             return {"chart_type": chart_type, "x_col": x_col, "data": [], "insights": {"warning": "No numeric data for histogram."}, "total_rows": len(df), "valid_rows": 0}
 
@@ -136,7 +154,7 @@ def compute_chart_data(
             "observations": len(s),
             "summary_text": f"Distribution for {x_col}: Mean = {s.mean():.2f}, Median = {s.median():.2f}, Min = {s.min():.2f}, Max = {s.max():.2f} across {len(s):,} observations."
         }
-        return {"chart_type": chart_type, "data": hist_data, "insights": insights, "total_rows": len(df)}
+        return {"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "data": hist_data, "insights": insights, "total_rows": len(df)}
 
     # --- 1b. BOX PLOT (Quartiles, Median & Whiskers) ---
     if chart_type == "boxplot":
@@ -257,7 +275,7 @@ def compute_chart_data(
             "y_max": round(float(sub["y"].max()), 3),
             "summary_text": f"{x_col} vs {y_col}: {rel_desc} Analyzed across {len(sub):,} actual pairs."
         }
-        return {"chart_type": chart_type, "data": points, "insights": insights, "total_rows": len(df)}
+        return {"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "data": points, "insights": insights, "total_rows": len(df)}
 
     # --- 3. HEATMAP ---
     if chart_type == "heatmap":
@@ -300,7 +318,7 @@ def compute_chart_data(
             } if strongest_pair else None,
             "summary_text": summary_text
         }
-        return {"chart_type": chart_type, "data": {"columns": cols_to_use, "matrix": matrix_dict}, "insights": insights, "total_rows": len(df)}
+        return {"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "data": {"columns": cols_to_use, "matrix": matrix_dict}, "insights": insights, "total_rows": len(df)}
 
     # --- 4. BAR, LINE, AREA, PIE, DONUT ---
     # Determine whether to bin continuous numeric X
@@ -405,11 +423,15 @@ def compute_chart_data(
         top_items = data_items[:top_n]
         other_vals = data_items[top_n:]
         if other_vals and chart_type in ["pie", "donut"]:
-            other_sum = sum(i["value"] for i in other_vals)
             other_cnt = sum(i["count"] for i in other_vals)
+            if agg_fn in ("sum", "count"):
+                other_agg = sum(i["value"] for i in other_vals)
+            else:
+                # For average/non-additive aggregations, compute weighted mean rather than summing means
+                other_agg = sum(i["value"] * max(i["count"], 1) for i in other_vals) / max(other_cnt, 1)
             top_items.append({
                 "name": f"Other ({len(other_vals)} categories)",
-                "value": round(other_sum, 2),
+                "value": round(other_agg, 2),
                 "count": other_cnt
             })
         data_items = top_items

@@ -5,6 +5,7 @@ multi-sheet Excel dossiers, and packages fitted Scikit-learn pipelines with seri
 """
 
 import io
+import re
 import json
 import html
 import base64
@@ -77,9 +78,11 @@ class NumberedCanvas(canvas.Canvas):
 
 
 def _sanitize_excel_cell(val: Any) -> Any:
-    """Neutralize Excel formula injection prefixes on string cells while leaving numeric types intact."""
-    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return f"'{val}"
+    """Neutralize spreadsheet formula injection prefixes on string cells while leaving numeric types intact."""
+    if isinstance(val, str) and val:
+        stripped = val.lstrip(" \t\r\n")
+        if val[0] in ("=", "+", "-", "@", "\t", "\r", "\n") or (stripped and stripped[0] in ("=", "+", "-", "@")):
+            return f"'{val}"
     return val
 
 
@@ -87,8 +90,9 @@ def _sanitize_excel_df(df_in: pd.DataFrame) -> pd.DataFrame:
     df_out = df_in.copy()
     df_out.columns = [_sanitize_excel_cell(str(c)) for c in df_out.columns]
     for col in df_out.columns:
-        if df_out[col].dtype == object or pd.api.types.is_string_dtype(df_out[col]):
-            df_out[col] = df_out[col].apply(_sanitize_excel_cell)
+        s = df_out[col]
+        if s.dtype == object or pd.api.types.is_string_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype):
+            df_out[col] = s.astype(object).map(_sanitize_excel_cell)
     return df_out
 
 
@@ -296,14 +300,14 @@ def generate_pdf_report(
         comp_score = q_overview.get("completeness_score", 100.0)
         health_score = q_overview.get("health_score", 100.0)
         dup_rows = q_overview.get("duplicate_rows", 0)
-        champ_name = html.escape(str((best_model_info or {}).get("name", "N/A" if not model_evaluations else "Evaluating...")))
+        champ_name = html.escape(str((best_model_info or {}).get("name", "N/A" if not model_evaluations else "Evaluating..."))[:16])
 
         kpi_table_data = [
             [
                 Paragraph(f"{total_rows} × {total_cols}", kpi_num_style),
                 Paragraph(f"{comp_score:.1f}%", kpi_num_style),
                 Paragraph(f"{health_score:.1f}%", kpi_num_style),
-                Paragraph(f"{champ_name[:16]}", kpi_num_style)
+                Paragraph(champ_name, kpi_num_style)
             ],
             [
                 Paragraph("DATASET DIMENSIONS", kpi_lbl_style),
@@ -359,14 +363,14 @@ def generate_pdf_report(
         ]
         for idx, step in enumerate(clean_history[:10], start=1):
             act = html.escape(str(step.get("action", "Transformation")))
-            col = html.escape(str(step.get("column", step.get("columns", "All"))))
-            params = html.escape(str(step.get("params", {})) if step.get("params") else "Default")
+            col = html.escape(str(step.get("column", step.get("columns", "All")))[:30])
+            params = html.escape((str(step.get("params", {})) if step.get("params") else "Default")[:35])
             tstamp = html.escape(str(step.get("timestamp", ""))[:19])
             clean_rows.append([
                 Paragraph(str(idx), td_style),
                 Paragraph(act, td_style),
-                Paragraph(col[:30], td_style),
-                Paragraph(params[:35], td_style),
+                Paragraph(col, td_style),
+                Paragraph(params, td_style),
                 Paragraph(tstamp, td_style)
             ])
         c_table = Table(clean_rows, colWidths=[25, 120, 140, 155, 100])
@@ -398,8 +402,9 @@ def generate_pdf_report(
                     ]
                 ]
                 for k, ev in model_evaluations.items():
-                    m_name = html.escape(str(ev.get("model_name", k)))
-                    is_champ = (m_name == best_name)
+                    raw_m_name = str(ev.get("model_name", k))
+                    m_name = html.escape(raw_m_name)
+                    is_champ = (raw_m_name == best_name)
                     badge = " ★ [CHAMPION]" if is_champ else ""
                     m = ev.get("metrics", {})
                     t = ev.get("fit_time", 0.0)
@@ -424,8 +429,9 @@ def generate_pdf_report(
                     ]
                 ]
                 for k, ev in model_evaluations.items():
-                    m_name = html.escape(str(ev.get("model_name", k)))
-                    is_champ = (m_name == best_name)
+                    raw_m_name = str(ev.get("model_name", k))
+                    m_name = html.escape(raw_m_name)
+                    is_champ = (raw_m_name == best_name)
                     badge = " ★ [CHAMPION]" if is_champ else ""
                     m = ev.get("metrics", {})
                     t = ev.get("fit_time", 0.0)
@@ -1008,7 +1014,7 @@ def generate_excel_workbook(
                 {"Metric": "Missing Cells", "Value": q_overview.get("missing_cells", 0)},
                 {"Metric": "Constant Columns", "Value": q_overview.get("constant_columns", 0)},
             ]
-            pd.DataFrame(quality_rows).to_excel(writer, sheet_name="Quality Audit", index=False)
+            _sanitize_excel_df(pd.DataFrame(quality_rows)).to_excel(writer, sheet_name="Quality Audit", index=False)
 
         # Sheet 4: Cleaning Lineage
         if clean_history and len(clean_history) > 0:
@@ -1019,9 +1025,9 @@ def generate_excel_workbook(
                     "Action": _sanitize_excel_cell(str(c.get("action", ""))),
                     "Target Column(s)": _sanitize_excel_cell(str(c.get("column", c.get("columns", "All")))),
                     "Parameters": _sanitize_excel_cell(str(c.get("params", {}))),
-                    "Timestamp": str(c.get("timestamp", ""))
+                    "Timestamp": _sanitize_excel_cell(str(c.get("timestamp", "")))
                 })
-            pd.DataFrame(c_rows).to_excel(writer, sheet_name="Cleaning Lineage", index=False)
+            _sanitize_excel_df(pd.DataFrame(c_rows)).to_excel(writer, sheet_name="Cleaning Lineage", index=False)
 
         # Sheet 5: Model Leaderboard
         if model_evaluations:
@@ -1039,7 +1045,7 @@ def generate_excel_workbook(
                     if isinstance(m_v, (int, float)):
                         row[m_k] = round(m_v, 4)
                 leaderboard_rows.append(row)
-            pd.DataFrame(leaderboard_rows).to_excel(writer, sheet_name="Model Leaderboard", index=False)
+            _sanitize_excel_df(pd.DataFrame(leaderboard_rows)).to_excel(writer, sheet_name="Model Leaderboard", index=False)
 
         # Sheet 6: Data Sample
         if df is not None:
@@ -1054,6 +1060,8 @@ def generate_project_state_json(session: Dict[str, Any]) -> str:
     Generate an exportable JSON dossier capturing complete project session state.
     """
     comp_df = session.get("comparison_df")
+    raw_ml_meta = session.get("ml_meta", {}) or {}
+    safe_ml_meta = {k: v for k, v in raw_ml_meta.items() if k not in ("X_train", "X_test", "y_test")}
     state = {
         "platform": APP_NAME,
         "version": APP_VERSION,
@@ -1061,7 +1069,7 @@ def generate_project_state_json(session: Dict[str, Any]) -> str:
         "metadata": session.get("metadata", {}),
         "quality_analysis": session.get("quality_analysis", {}),
         "clean_history": session.get("clean_history", []),
-        "ml_meta": session.get("ml_meta", {}),
+        "ml_meta": safe_ml_meta,
         "model_evaluations": session.get("model_evaluations", {}),
         "comparison_table": comp_df.to_dict(orient="records") if comp_df is not None else [],
         "clean_history_count": len(session.get("clean_history", []))

@@ -231,7 +231,7 @@ def test_share_lifecycle():
     assert data["report_data"]["dataset_name"]
 
     # 3. Revoke share link
-    del_res = client.delete(f"/api/share/{token}")
+    del_res = client.delete(f"/api/share/{token}?session_id={SESSION_A}")
     assert del_res.status_code == 200
 
     # 4. View revoked share link returns 404
@@ -286,7 +286,7 @@ def test_share_argon2id_password_and_rate_limiting():
     assert "retry-after" in blocked_res.headers
 
     # Clean up
-    client.delete(f"/api/share/{token}")
+    client.delete(f"/api/share/{token}?session_id={SESSION_A}")
 
 
 def test_reports_xss_sanitization():
@@ -456,7 +456,7 @@ def test_share_private_data_exclusion():
     assert len(records) <= 20
 
     # Clean up
-    client.delete(f"/api/share/{token}")
+    client.delete(f"/api/share/{token}?session_id={SESSION_A}")
 
 
 def test_full_real_data_workflow_end_to_end():
@@ -559,7 +559,7 @@ def test_full_real_data_workflow_end_to_end():
     assert unlock_res.json()["status"] == "active"
 
     # 12. Revoke share
-    rev_res = client.delete(f"/api/share/{share_token}")
+    rev_res = client.delete(f"/api/share/{share_token}?session_id={WORK_SESSION}")
     assert rev_res.status_code == 200
 
     # 13. Confirm revoked access is 404

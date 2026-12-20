@@ -119,6 +119,14 @@ def evaluate_classification_model(
     return res
 
 
+def _safe_metric_float(val: Any, default: float = 0.0) -> float:
+    try:
+        num = float(val)
+        return round(num, 4) if np.isfinite(num) else default
+    except Exception:
+        return default
+
+
 def evaluate_regression_model(
     pipeline: Any,
     X_test: pd.DataFrame,
@@ -132,11 +140,11 @@ def evaluate_regression_model(
     """
     y_pred = pipeline.predict(X_test)
 
-    r2 = round(float(r2_score(y_test, y_pred)), 4)
-    mae = round(float(mean_absolute_error(y_test, y_pred)), 4)
-    mse = round(float(mean_squared_error(y_test, y_pred)), 4)
-    rmse = round(float(np.sqrt(mse)), 4)
-    evs = round(float(explained_variance_score(y_test, y_pred)), 4)
+    r2 = _safe_metric_float(r2_score(y_test, y_pred), 0.0) if len(y_test) >= 2 else 0.0
+    mae = _safe_metric_float(mean_absolute_error(y_test, y_pred), 0.0)
+    mse = _safe_metric_float(mean_squared_error(y_test, y_pred), 0.0)
+    rmse = _safe_metric_float(np.sqrt(mse), 0.0)
+    evs = _safe_metric_float(explained_variance_score(y_test, y_pred), 0.0) if len(y_test) >= 2 else 0.0
 
     res = {
         "model_name": model_display_name,
@@ -215,6 +223,31 @@ def compute_model_explainability(
     def _map_transformed_weights(raw_vec: np.ndarray) -> Optional[Dict[str, float]]:
         if len(raw_vec) == len(feature_names):
             return {col: float(raw_vec[i]) for i, col in enumerate(feature_names)}
+        if preprocessor is not None and hasattr(preprocessor, "transformers_"):
+            try:
+                grouped = {col: 0.0 for col in feature_names}
+                cursor = 0
+                for t_name, trans_obj, t_cols in preprocessor.transformers_:
+                    if t_name == "remainder" or trans_obj == "drop":
+                        continue
+                    if t_name == "num":
+                        for col in t_cols:
+                            if cursor < len(raw_vec) and col in grouped:
+                                grouped[col] += float(raw_vec[cursor])
+                            cursor += 1
+                    elif t_name == "cat":
+                        encoder = trans_obj.named_steps.get("encoder") if hasattr(trans_obj, "named_steps") else trans_obj
+                        cats_list = getattr(encoder, "categories_", None)
+                        if cats_list is not None and len(cats_list) == len(t_cols):
+                            for col, cats in zip(t_cols, cats_list):
+                                span = len(cats)
+                                if col in grouped:
+                                    grouped[col] += float(sum(raw_vec[cursor:cursor + span]))
+                                cursor += span
+                if cursor == len(raw_vec):
+                    return grouped
+            except Exception:
+                pass
         if preprocessor is not None and hasattr(preprocessor, "get_feature_names_out"):
             try:
                 t_names = list(preprocessor.get_feature_names_out())
@@ -407,9 +440,15 @@ def get_best_model_summary(
 
     if problem_type == "classification":
         target_metric = "F1 Score (Macro)" if "F1 Score (Macro)" in comparison_df.columns else "Accuracy"
-        best_row = comparison_df.loc[comparison_df[target_metric].idxmax()]
-        return str(best_row["Model"]), target_metric, float(best_row[target_metric])
+        valid_col = pd.to_numeric(comparison_df[target_metric], errors="coerce").dropna()
+        best_idx = valid_col.idxmax() if not valid_col.empty else comparison_df.index[0]
+        best_row = comparison_df.loc[best_idx]
+        val = pd.to_numeric(best_row[target_metric], errors="coerce")
+        return str(best_row["Model"]), target_metric, float(val) if pd.notna(val) and np.isfinite(val) else 0.0
     else:
         target_metric = "R² Score" if "R² Score" in comparison_df.columns else comparison_df.columns[1]
-        best_row = comparison_df.loc[comparison_df[target_metric].idxmax()]
-        return str(best_row["Model"]), target_metric, float(best_row[target_metric])
+        valid_col = pd.to_numeric(comparison_df[target_metric], errors="coerce").dropna()
+        best_idx = valid_col.idxmax() if not valid_col.empty else comparison_df.index[0]
+        best_row = comparison_df.loc[best_idx]
+        val = pd.to_numeric(best_row[target_metric], errors="coerce")
+        return str(best_row["Model"]), target_metric, float(val) if pd.notna(val) and np.isfinite(val) else 0.0

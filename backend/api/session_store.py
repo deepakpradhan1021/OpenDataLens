@@ -77,6 +77,13 @@ class SessionStore:
         ]
         for jid in expired_jobs:
             del self._jobs[jid]
+        if len(self._jobs) > 100:
+            completed_jids = sorted(
+                [jid for jid, job in self._jobs.items() if job.get("completed_at")],
+                key=lambda jid: self._jobs[jid]["completed_at"],
+            )
+            while len(self._jobs) > 100 and completed_jids:
+                del self._jobs[completed_jids.pop(0)]
 
         if expired_sessions or expired_jobs:
             logger.info(
@@ -206,6 +213,8 @@ class SessionStore:
             session["metadata"] = updated_meta
             session["last_action"] = action
             session["quality_analysis"] = None  # Invalidate cached quality
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -252,6 +261,8 @@ class SessionStore:
             session["metadata"] = prev["metadata"]
             session["last_action"] = f"Reverted to: {prev['action']}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -285,6 +296,8 @@ class SessionStore:
                     "rows": int(current_df.shape[0]),
                     "cols": int(current_df.shape[1])
                 })
+                if len(session["history"]) > MAX_HISTORY_SNAPSHOTS:
+                    session["history"].pop(0)
 
             nxt = session["future"].pop()
             if session.get("action_future"):
@@ -294,6 +307,8 @@ class SessionStore:
             session["metadata"] = nxt["metadata"]
             session["last_action"] = f"Restored: {nxt['action']}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -408,6 +423,8 @@ class SessionStore:
             session["metadata"] = dict(cp["metadata"])
             session["last_action"] = f"Restored checkpoint: {name}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -505,6 +522,18 @@ class SessionStore:
                 return False
             return clean_id in self._sessions
 
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve an existing session without allocating a new slot on unknown IDs."""
+        with self._lock:
+            try:
+                clean_id = self._resolve_session_key(session_id)
+            except ValueError:
+                return None
+            session = self._sessions.get(clean_id)
+            if session is not None:
+                session["last_accessed_at"] = time.time()
+            return session
+
     def set_ml_results(
         self,
         session_id: str,
@@ -528,6 +557,8 @@ class SessionStore:
             session["trained_models"] = trained_models
             session["model_evaluations"] = model_evaluations
             session["comparison_df"] = comparison_df
+            session["ml_stale"] = False
+            session["explainability_cache"] = {}
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
@@ -546,6 +577,8 @@ class SessionStore:
             if "experiments" not in session:
                 session["experiments"] = []
             session["experiments"].append(experiment_data)
+            if len(session["experiments"]) > 50:
+                session["experiments"].pop(0)
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
@@ -604,6 +637,7 @@ class SessionStore:
                 "session_id": clean_id,
                 "status": "pending",
                 "progress": 0,
+                "completed_models": [],
                 "total_models": total_models,
                 "current_model": "",
                 "error": None,
@@ -617,7 +651,8 @@ class SessionStore:
         status: Optional[str] = None,
         progress: Optional[int] = None,
         current_model: Optional[str] = None,
-        error: Optional[str] = None
+        error: Optional[str] = None,
+        completed_models: Optional[List[str]] = None,
     ) -> None:
         with self._lock:
             if job_id in self._jobs:
@@ -631,6 +666,8 @@ class SessionStore:
                     self._jobs[job_id]["current_model"] = current_model
                 if error is not None:
                     self._jobs[job_id]["error"] = error
+                if completed_models is not None:
+                    self._jobs[job_id]["completed_models"] = completed_models
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:

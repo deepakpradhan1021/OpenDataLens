@@ -29,24 +29,37 @@ def impute_missing(
     strat = strategy.lower().strip()
     if strat == "drop":
         df_clean = df_clean.dropna(subset=[column]).reset_index(drop=True)
+        if df_clean.empty:
+            raise ValueError(f"Dropping missing rows in '{column}' would remove all rows from the dataset.")
         return df_clean, f"Dropped {null_count_before} rows with missing values in '{column}'."
 
     elif strat in ["median", "mean"]:
-        if not pd.api.types.is_numeric_dtype(s):
+        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
             raise ValueError(f"Strategy '{strat}' requires numeric column. Column '{column}' has dtype '{s.dtype}'.")
-        fill_val = s.median() if strat == "median" else s.mean()
+        valid_s = s.dropna()
+        if valid_s.empty:
+            raise ValueError(f"Cannot compute {strat} for '{column}' because all values are missing.")
+        fill_val = valid_s.median() if strat == "median" else valid_s.mean()
         df_clean[column] = s.fillna(fill_val)
         return df_clean, f"Imputed {null_count_before} missing values in '{column}' with {strat} ({round(float(fill_val), 4)})."
 
     elif strat == "mode":
         mode_series = s.mode()
-        fill_val = mode_series.iloc[0] if not mode_series.empty else "Unknown"
-        df_clean[column] = s.fillna(fill_val)
+        if mode_series.empty:
+            raise ValueError(f"Cannot compute mode for '{column}' because all values are missing.")
+        fill_val = mode_series.iloc[0]
+        try:
+            df_clean[column] = s.fillna(fill_val)
+        except (TypeError, ValueError):
+            df_clean[column] = s.astype(object).fillna(fill_val)
         return df_clean, f"Imputed {null_count_before} missing values in '{column}' with mode ('{fill_val}')."
 
     elif strat == "constant":
         val = constant_value if constant_value is not None else 0
-        df_clean[column] = s.fillna(val)
+        try:
+            df_clean[column] = s.fillna(val)
+        except (TypeError, ValueError):
+            df_clean[column] = s.astype(object).fillna(val)
         return df_clean, f"Imputed {null_count_before} missing values in '{column}' with constant ('{val}')."
 
     else:
@@ -207,7 +220,7 @@ def filter_rows(
     elif op == "notnull":
         mask = s.notna()
     elif op == "contains":
-        mask = s.dropna().astype(str).str.contains(str(value), case=False, na=False).reindex(s.index, fill_value=False)
+        mask = s.dropna().astype(str).str.contains(str(value), case=False, na=False, regex=False).reindex(s.index, fill_value=False)
     elif op in {"==", "!=", ">", ">=", "<", "<="}:
         if pd.api.types.is_bool_dtype(s):
             parsed = _parse_bool_value(value)
@@ -430,7 +443,7 @@ def group_rare_categories(
     rare_cats = freqs[freqs < float(min_freq_pct)].index.tolist()
     if not rare_cats:
         return df_clean, f"No categories below {round(float(min_freq_pct) * 100, 1)}% found in '{column}'."
-    if pd.api.types.is_categorical_dtype(df_clean[column]):
+    if isinstance(df_clean[column].dtype, pd.CategoricalDtype):
         df_clean[column] = df_clean[column].astype("object")
     df_clean.loc[df_clean[column].isin(rare_cats), column] = other_label
     return df_clean, f"Grouped {len(rare_cats)} rare categories (<{round(float(min_freq_pct) * 100, 1)}%) in '{column}' into '{other_label}'."
@@ -720,7 +733,8 @@ def generate_cleaning_pipeline_script(action_log: List[Dict[str, Any]], dataset_
     for idx, entry in enumerate(action_log, start=1):
         act = (entry.get("action_type") or "").lower().strip()
         p = entry.get("params") or {}
-        summary = entry.get("summary") or act
+        raw_summary = entry.get("summary") or act
+        summary = " ".join(str(raw_summary).splitlines()).strip()
         lines.append(f"# Step {idx}: {summary}")
         col = p.get("column", "")
         if act == "impute_missing":
@@ -767,8 +781,8 @@ def generate_cleaning_pipeline_script(action_log: List[Dict[str, Any]], dataset_
             fn_name = "np.log10" if p.get("base") == "log10" else "np.log1p"
             lines.append(f"df[{repr(col)}] = {fn_name}(df[{repr(col)}].astype(float))")
         elif act == "add_missing_indicator":
-            suf = p.get("suffix", "_is_missing")
-            lines.append(f"df[{repr(col + suf)}] = df[{repr(col)}].isna().astype(int)")
+            suf = str(p.get("suffix", "_is_missing"))
+            lines.append(f"df[{repr(str(col) + suf)}] = df[{repr(col)}].isna().astype(int)")
         elif act in {"sort_rows", "sort"}:
             lines.append(f"df = df.sort_values(by={repr(col)}, ascending={bool(p.get('ascending', True))}).reset_index(drop=True)")
         elif act == "filter_rows":
