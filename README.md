@@ -4,8 +4,8 @@
 
 [![Vercel Deployment](https://img.shields.io/badge/Vercel-Live%20App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://opendatalens-app.vercel.app)
 [![Render Backend](https://img.shields.io/badge/Render-Live%20API-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://opendatalens.onrender.com/docs)
-[![Pytest Suite](https://img.shields.io/badge/Pytest-282%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![Playwright E2E](https://img.shields.io/badge/Playwright-66%20Local%20%2B%209%20Mobile%20Passed-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
+[![Pytest Suite](https://img.shields.io/badge/Pytest-290%20Passed%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Playwright E2E](https://img.shields.io/badge/Playwright-68%20Chromium%20%2B%2011%20Mobile%20Passed-45BA4B?style=for-the-badge&logo=playwright&logoColor=white)](frontend/tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
 **An enterprise-grade, guest-first machine learning workbench and automated dataset evaluation platform.**  
@@ -165,12 +165,9 @@ For detailed setup instructions, troubleshooting, and environment configuration,
 
 OpenDataLens enforces quality gates across the entire platform:
 
-### Backend Pytest Suite (282 Tests)
+### Backend Pytest Suite (290 Tests)
 ```bash
 python -m pytest tests/ -q
-```
-```text
-282 passed, 1 warning in 226.93s
 ```
 
 ### Non-Destructive Disaster Recovery Drill
@@ -178,7 +175,7 @@ python -m pytest tests/ -q
 python scripts/recovery_drill.py
 ```
 
-### Frontend Playwright Suites (66 Chromium Local Tests across 7 Suites + 9 Mobile Chrome DR Tests + 3 Live Audit Tests)
+### Frontend Playwright Suites (68 Chromium Local Tests across 8 Suites + 11 Mobile Chrome Tests + 3 Live Audit Tests)
 ```bash
 cd frontend
 
@@ -202,6 +199,9 @@ npx playwright test tests/admin-monitoring.spec.ts --project=chromium
 
 # Storage durability, backup lifecycle, session key advisory & recovery controls (9 tests Chromium; 9 tests mobile-chrome)
 npx playwright test tests/disaster-recovery.spec.ts --project=chromium --project=mobile-chrome
+
+# Phase 9 full 12-journey product completion & mobile overflow suite (2 tests Chromium; 2 tests mobile-chrome)
+npx playwright test tests/phase9-full-journey.spec.ts --project=chromium --project=mobile-chrome
 
 # Live production user journey verification against deployed URLs (3 tests)
 npx playwright test tests/live-audit.spec.ts --project=chromium

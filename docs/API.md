@@ -395,7 +395,7 @@ Streams uploaded files in 1 MB chunks (25 MB limit), executes CPU-intensive pars
 - **Headers:** `X-Session-ID: <token>`
 
 ### `GET /api/datasets/active`, `POST /api/datasets/clear-workspace`, `POST /api/datasets/chart-data`
-Returns active preview metadata (`?allow_empty=true` supported), clears the session dataset, and computes server-side chart aggregations (`bar`, `line`, `area`, `scatter`, `donut`, `pie`, `histogram`, `boxplot`, `heatmap` with keyword filter, min/max numeric filters, and grouped `color_by` series).
+Returns active preview metadata (`?allow_empty=true`, `?limit<=500` supported), clears the session dataset, and computes server-side chart aggregations (`bar`, `line`, `area`, `scatter`, `donut`, `pie`, `histogram`, `boxplot`, `heatmap` with keyword filter, min/max numeric filters, and grouped `color_by` series).
 
 ---
 
@@ -444,7 +444,7 @@ Starts an asynchronous fold-isolated training pipeline (`scikit-learn.pipeline.P
 - **Response `200 OK`:** `{"job_id": "job_...", "status": "queued", "message": "..."}`
 
 ### `GET /api/ml/train/status/{job_id}`
-Returns real-time training progress, Dummy baseline comparison metrics, ROC-AUC/PR-AUC/Log Loss metrics, and leaderboard scores.
+Returns real-time training progress, `completed_models`, `total_models`, `available_model_keys`, Dummy baseline comparison metrics, ROC-AUC/PR-AUC/Log Loss metrics, and leaderboard scores.
 
 ### `GET /api/ml/experiments` & `GET /api/ml/experiments/export`
 Lists session experiment runs and downloads sanitized experiment telemetry JSON.
@@ -506,10 +506,10 @@ Executes an AI-proposed cleaning action upon explicit user approval, recording a
 Provides workspace export, import, rename, duplicate, search, and persistent storage with guest isolation.
 
 ### `GET /api/projects`, `POST /api/projects/save`, `GET /api/projects/{project_id}`
-Lists/searches (`?q=`) session-owned projects (without exposing raw `owner_session_id`), saves project snapshots, and retrieves individual project details.
+Lists/searches (`?q=`) session-owned projects (enforces non-empty session ownership, returning `HTTP 401` if omitted, without exposing raw `owner_session_id`), saves project snapshots, and retrieves individual project details.
 
 ### `PATCH /api/projects/{project_id}` & `POST /api/projects/{project_id}/duplicate`
-Renames a saved project (`{"name": "..."}`) or duplicates an existing project cleanly.
+Renames a session-owned saved project (`{"name": "..."}`) or duplicates an existing session-owned project cleanly (`PATCH` enabled in CORS policy).
 
 ### `POST /api/projects/{project_id}/load` & `DELETE /api/projects/{project_id}`
 Restores a saved project into the active workspace or deletes a project owned by the caller.
@@ -530,14 +530,14 @@ Generates a shareable URL token with configurable expiration (`expires_in_hours`
 Retrieves sanitized public report data or unlocks a password-protected share via Argon2id hash verification.
 
 ### `DELETE /api/share/{token}`
-Revokes an active share link owned by the caller's session.
+Revokes an active share link owned by the caller's session (requires matching `session_id`; fails closed when omitted on session-owned links).
 
 ---
 
 ## 13. Reports Router (`/api/reports`)
 
 ### `GET /api/reports/pdf`, `GET /api/reports/preview`, `GET /api/reports/html`, `GET /api/reports/json`, `GET /api/reports/markdown`
-Compiles multi-section reports (with embedded summary Matplotlib chart in PDF & HTML, Methodology & Limitations section, and JSON `NaN`/`Inf` safety).
+Compiles multi-section reports (with embedded summary Matplotlib chart in PDF & HTML, Methodology & Limitations section, XML entity safety, and JSON `NaN`/`Inf` safety).
 
 ### `GET /api/reports/excel`, `GET /api/reports/csv`, `GET /api/reports/dataset-csv`, `GET /api/reports/model/{model_key}`, `GET /api/reports/project-state`
-Exports multi-tab `.xlsx` workbooks (with Excel formula injection neutralization), raw cleaned CSV data, serialized `.joblib` models, and workspace state JSON.
+Exports multi-tab `.xlsx` workbooks and user CSVs (with Excel formula injection neutralization), raw cleaned CSV data for lossless browser IndexedDB offline parsing (`/reports/dataset-csv`), serialized `.joblib` models, and DataFrame-sanitized workspace state JSON.
