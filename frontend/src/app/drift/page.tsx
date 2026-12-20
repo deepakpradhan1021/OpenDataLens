@@ -128,7 +128,6 @@ export default function DriftPage() {
                   type="button"
                   onClick={() => {
                     setSplitRatio(opt.value);
-                    loadDrift(opt.value);
                   }}
                   className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors ${
                     comparisonMode === "split" && splitRatio === opt.value
@@ -146,7 +145,7 @@ export default function DriftPage() {
               <span>{uploading ? "Analyzing..." : "Compare Target File"}</span>
               <input
                 type="file"
-                accept=".csv,.txt,.xlsx,.xls,.json,.jsonl,.pdf,.sql"
+                accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.jsonl,.pdf,.sql"
                 className="hidden"
                 disabled={uploading}
                 onChange={handleTargetUpload}
@@ -169,12 +168,14 @@ export default function DriftPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border border-border bg-muted/30 text-xs">
             <div className="flex items-center space-x-2">
               <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold">
-                {comparisonMode === "uploaded" ? "Uploaded Target Comparison" : `Sequential Split (${Math.round(splitRatio * 100)}% / ${Math.round((1 - splitRatio) * 100)}%)`}
+                {comparisonMode === "uploaded"
+                  ? "Uploaded Target Comparison"
+                  : `Split Comparison (${Math.round((driftReport.reference_rows / Math.max(1, driftReport.reference_rows + driftReport.target_rows)) * 100)}% / ${Math.round((driftReport.target_rows / Math.max(1, driftReport.reference_rows + driftReport.target_rows)) * 100)}%)`}
               </span>
               <span className="text-muted-foreground">
                 {comparisonMode === "uploaded"
                   ? `Comparing baseline dataset vs uploaded file '${uploadedFilename}'`
-                  : `Comparing first ${driftReport.reference_rows} reference rows vs remaining ${driftReport.target_rows} rows`}
+                  : `Comparing ${driftReport.reference_rows} reference rows vs ${driftReport.target_rows} target rows`}
               </span>
             </div>
             {(driftReport.insufficient_features_count ?? 0) > 0 && (
@@ -201,8 +202,11 @@ export default function DriftPage() {
           <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm flex items-start space-x-3">
             <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
             <div className="flex-1">
-              <div className="font-semibold text-rose-800 dark:text-rose-200">Unable to Run Drift Detection</div>
+              <div className="font-semibold text-rose-800 dark:text-rose-200">Unable to Run Partition Drift Detection</div>
               <div className="text-xs text-rose-700/90 dark:text-rose-300/90 mt-0.5">{error}</div>
+              <p className="text-[11px] text-rose-700/80 dark:text-rose-300/80 mt-1">
+                Tip: You can still compare your workspace dataset against an external target file using <strong>Compare Target File</strong> above.
+              </p>
               <div className="mt-3 flex items-center space-x-3">
                 <Link
                   href="/explorer"
@@ -349,7 +353,10 @@ export default function DriftPage() {
                       <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />
                       <XAxis dataKey="feature" stroke="#71717A" fontSize={11} angle={-20} textAnchor="end" interval={0} />
                       <YAxis stroke="#71717A" fontSize={11} />
-                      <Tooltip formatter={(val: any) => [Number(val).toFixed(4), "PSI Score"]} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "8px", fontSize: "12px", color: "hsl(var(--foreground))" }}
+                        formatter={(val: any) => [Number(val).toFixed(4), "PSI Score"]}
+                      />
                       <ReferenceLine y={0.1} stroke="#F59E0B" strokeDasharray="4 4" />
                       <ReferenceLine y={0.25} stroke="#F43F5E" strokeDasharray="4 4" />
                       <Bar dataKey="psi" radius={[4, 4, 0, 0]}>

@@ -161,7 +161,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-muted-foreground font-medium">
-                  Memory: {activeDataset.memory_mb.toFixed(2)} MB
+                  Memory: {Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB
                 </div>
               </div>
 
@@ -195,7 +195,7 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <div className="text-xl font-semibold font-mono tracking-tight text-emerald-600 dark:text-emerald-400">
-                    {quality ? `${quality.overview.completeness_score.toFixed(1)}%` : "Pending"}
+                    {quality?.overview?.completeness_score != null ? `${Number(quality.overview.completeness_score).toFixed(1)}%` : "Pending"}
                   </div>
                   <div className="text-xs text-muted-foreground font-normal pt-1">
                     {quality ? `${quality.overview.duplicate_rows} duplicate rows` : "Awaiting audit"}
@@ -396,14 +396,14 @@ export default function DashboardPage() {
                 <div>[WORKSPACE] Isolated browser workspace active (IndexedDB sync enabled).</div>
                 {activeDataset ? (
                   <div>
-                    [DATASET] <span className="text-zinc-100 font-semibold">`{activeDataset.metadata.name}`</span> mounted with {activeDataset.total_rows.toLocaleString()} rows and {activeDataset.total_cols} columns ({activeDataset.memory_mb.toFixed(2)} MB).
+                    [DATASET] <span className="text-zinc-100 font-semibold">`{activeDataset.metadata.name}`</span> mounted with {activeDataset.total_rows.toLocaleString()} rows and {activeDataset.total_cols} columns ({Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB).
                   </div>
                 ) : (
                   <div className="text-zinc-400">[DATASET] Waiting for curated benchmark or file upload in Explorer.</div>
                 )}
-                {quality && (
+                {quality?.overview?.completeness_score != null && (
                   <div className="text-emerald-400">
-                    [QUALITY] Completeness score: {quality.overview.completeness_score.toFixed(1)}% with {quality.overview.duplicate_rows} duplicates detected.
+                    [QUALITY] Completeness score: {Number(quality.overview.completeness_score).toFixed(1)}% with {quality.overview.duplicate_rows} duplicates detected.
                   </div>
                 )}
                 {comparison?.champion && (

@@ -128,22 +128,31 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setEditingId(null);
       return;
     }
-    const ws = await localDB.getWorkspaceMetadata(id);
-    if (ws) {
-      ws.name = editName.trim();
-      ws.updated_at = new Date().toISOString();
-      await localDB.saveWorkspaceMetadata(ws);
-      setActionNotice(`Renamed to "${ws.name}"`);
-      await loadData();
+    try {
+      const ws = await localDB.getWorkspaceMetadata(id);
+      if (ws) {
+        ws.name = editName.trim();
+        ws.updated_at = new Date().toISOString();
+        await localDB.saveWorkspaceMetadata(ws);
+        setActionNotice(`Renamed to "${ws.name}"`);
+        await loadData();
+      }
+    } catch (err: any) {
+      setActionError(`Rename failed: ${err?.message || String(err)}`);
+    } finally {
+      setEditingId(null);
     }
-    setEditingId(null);
   };
 
   const handleDelete = async (id: string) => {
-    await localDB.deleteWorkspace(id);
-    setConfirmDeleteId(null);
-    setActionNotice("Workspace permanently removed from local storage.");
-    await loadData();
+    try {
+      await localDB.deleteWorkspace(id);
+      setConfirmDeleteId(null);
+      setActionNotice("Workspace permanently removed from local storage.");
+      await loadData();
+    } catch (err: any) {
+      setActionError(`Delete failed: ${err?.message || String(err)}`);
+    }
   };
 
   const handleRestore = async (id: string) => {
@@ -227,10 +236,14 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   };
 
   const handleClearAll = async () => {
-    await localDB.clearAllWorkspaceData();
-    setConfirmClearAll(false);
-    setActionNotice("All local browser workspaces have been purged.");
-    await loadData();
+    try {
+      await localDB.clearAllWorkspaceData();
+      setConfirmClearAll(false);
+      setActionNotice("All local browser workspaces have been purged.");
+      await loadData();
+    } catch (err: any) {
+      setActionError(`Purge failed: ${err?.message || String(err)}`);
+    }
   };
 
   return (

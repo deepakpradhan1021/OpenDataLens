@@ -24,9 +24,10 @@ import {
   FileCode,
   XCircle,
   AlertTriangle,
+  BarChart2,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
-import { api, categorizeApiError } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
 import { CuratedDatasetItem, HFDatasetCard, DatasetPreviewResponse } from "@/lib/types";
 import { RetroDock } from "@/components/retro-dock";
 import { FilterState } from "@/components/retro-filter-drawer";
@@ -38,6 +39,7 @@ export default function ExplorerPage() {
   const [activeTab, setActiveTab] = useState<"curated" | "hf" | "csv">("curated");
   const [curatedList, setCuratedList] = useState<CuratedDatasetItem[]>([]);
   const [curatedLoading, setCuratedLoading] = useState(true);
+  const [curatedError, setCuratedError] = useState<string | null>(null);
   const [curatedSearch, setCuratedSearch] = useState("");
   const [hfQuery, setHfQuery] = useState("tabular");
   const [hfResults, setHfResults] = useState<HFDatasetCard[]>([]);
@@ -83,12 +85,20 @@ export default function ExplorerPage() {
     }, 120);
   };
 
-  useEffect(() => {
+  const loadCuratedCatalog = () => {
     setCuratedLoading(true);
+    setCuratedError(null);
     api.getCuratedDatasets()
       .then(setCuratedList)
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        setCuratedError(categorizeApiError(err).message || "Unable to fetch benchmark catalog. Backend may be waking up or offline.");
+      })
       .finally(() => setCuratedLoading(false));
+  };
+
+  useEffect(() => {
+    loadCuratedCatalog();
     api.getActiveDataset()
       .then((data) => {
         setActiveDataset(data);
@@ -116,6 +126,14 @@ export default function ExplorerPage() {
           setIsOfflineMode(true);
         }
       });
+
+    const onMutated = () => {
+      api.getActiveDataset()
+        .then((data) => setActiveDataset(data))
+        .catch(() => {});
+    };
+    window.addEventListener("opendatalens_dataset_mutated", onMutated);
+    return () => window.removeEventListener("opendatalens_dataset_mutated", onMutated);
   }, []);
 
   const handleLoadCurated = async (id: string) => {
@@ -136,7 +154,7 @@ export default function ExplorerPage() {
         const fullCsv = await api.downloadDatasetCsvText(data.session_id);
         if (typeof fullCsv === "string" && fullCsv.length > 0) {
           await workspaceSync.saveDatasetSnapshotImmediately({
-            workspace_id: data.session_id,
+            workspace_id: getWorkspaceId(),
             metadata: data.metadata,
             columns: data.columns,
             records: data.records,
@@ -220,7 +238,7 @@ export default function ExplorerPage() {
         const fullCsv = await api.downloadDatasetCsvText(data.session_id);
         if (typeof fullCsv === "string" && fullCsv.length > 0) {
           await workspaceSync.saveDatasetSnapshotImmediately({
-            workspace_id: data.session_id,
+            workspace_id: getWorkspaceId(),
             metadata: data.metadata,
             columns: data.columns,
             records: data.records,
@@ -315,17 +333,9 @@ export default function ExplorerPage() {
         controller.signal
       );
 
-      setUploadProgress(100);
-      setUploadStage("Audit complete!");
-      setActiveDataset(data);
-      setPreviewPage(1);
-      setPreviewSearch("");
-      setPreviewSortCol(null);
-      setIsOfflineMode(false);
-      scrollToPreview();
       if (rawCsvText) {
         await workspaceSync.saveDatasetSnapshotImmediately({
-          workspace_id: data.session_id,
+          workspace_id: getWorkspaceId(),
           metadata: data.metadata,
           columns: data.columns,
           records: data.records,
@@ -338,7 +348,16 @@ export default function ExplorerPage() {
           is_preview_only: false,
           updated_at: new Date().toISOString(),
         });
-      } else {
+      }
+      setUploadProgress(100);
+      setUploadStage("Audit complete!");
+      setActiveDataset(data);
+      setPreviewPage(1);
+      setPreviewSearch("");
+      setPreviewSortCol(null);
+      setIsOfflineMode(false);
+      scrollToPreview();
+      if (!rawCsvText) {
         // If non-CSV file (e.g. Excel, JSON, PDF), fetch converted CSV from backend to persist full dataset
         try {
           const fullCsv = await api.downloadDatasetCsvText(data.session_id);
@@ -653,6 +672,19 @@ export default function ExplorerPage() {
               </div>
             ) : null}
 
+            {!curatedLoading && curatedError && curatedList.length === 0 && (
+              <div role="alert" className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-3">
+                <span>{curatedError}</span>
+                <button
+                  type="button"
+                  onClick={loadCuratedCatalog}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 font-semibold shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
             {/* Curated Search Input */}
             {!curatedLoading && curatedList.length > 0 && (
               <div className="relative max-w-md">
@@ -723,7 +755,7 @@ export default function ExplorerPage() {
               </div>
             ) : !curatedLoading && filteredCurated.length > 0 ? (
               /* List View */
-              <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm">
+              <div className="rounded-2xl border border-border bg-card overflow-x-auto shadow-sm">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase text-[11px] font-mono">
                     <tr>
@@ -989,11 +1021,18 @@ export default function ExplorerPage() {
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground font-mono">
-                  Memory: {activeDataset.memory_mb.toFixed(2)} MB • Source: {activeDataset.metadata?.source?.toUpperCase() || "UPLOAD"}
+                  Memory: {Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB • Source: {activeDataset.metadata?.source?.toUpperCase() || "UPLOAD"}
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href="/visualize"
+                  className="px-3 py-1.5 rounded-lg bg-card hover:bg-muted text-foreground text-xs font-semibold border border-border transition-colors flex items-center space-x-1.5 shadow-sm"
+                >
+                  <BarChart2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Visualize</span>
+                </Link>
                 <Link
                   href="/quality"
                   className="px-3.5 py-1.5 rounded-lg bg-card hover:bg-muted text-foreground text-xs font-semibold border border-border transition-colors flex items-center space-x-1.5 shadow-sm"

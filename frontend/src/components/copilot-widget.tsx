@@ -218,6 +218,32 @@ export function CopilotWidget() {
         prev.map((m, idx) => (idx === msgIdx ? { ...m, executed: true } : m))
       );
 
+      // Sync mutated dataset snapshot into IndexedDB and notify active views
+      try {
+        const [activeDs, rawCsv] = await Promise.all([
+          api.getActiveDataset(),
+          api.downloadDatasetCsvText(),
+        ]);
+        if (activeDs) {
+          await workspaceSync.saveDatasetSnapshotImmediately({
+            workspace_id: getWorkspaceId(),
+            metadata: activeDs.metadata,
+            columns: activeDs.columns,
+            records: activeDs.records,
+            raw_csv: rawCsv,
+            total_rows: activeDs.total_rows,
+            total_cols: activeDs.total_cols,
+            memory_mb: activeDs.memory_mb,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Non-fatal if offline sync snapshot fails
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("opendatalens_dataset_mutated", { detail: res }));
+      }
+
       const confirmMsg: Message = {
         role: "assistant",
         content: `✅ **Operation Approved & Executed Successfully!**\n\n- **Applied Action:** ${res.action}\n- **Updated Dimensions:** ${res.rows} rows x ${res.cols} columns\n- **Safety:** Undo snapshot saved to checkpoint stack.`,

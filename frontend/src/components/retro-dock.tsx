@@ -40,7 +40,7 @@ export function RetroDock({
 
   return (
     <>
-      <div className="fixed bottom-4 sm:bottom-6 left-1/2 transform -translate-x-1/2 z-40 select-none max-w-[calc(100vw-1.5rem)] sm:max-w-max">
+      <div className="fixed bottom-20 sm:bottom-6 left-1/2 transform -translate-x-1/2 z-40 select-none max-w-[calc(100vw-1.5rem)] sm:max-w-max">
         {/* Floating Command Dock (Linear / Vercel Pill) */}
         <div className="flex items-center p-1 sm:p-1.5 rounded-full border border-border bg-card/95 backdrop-blur-2xl shadow-2xl space-x-1">
           {/* 1. Filter Button */}

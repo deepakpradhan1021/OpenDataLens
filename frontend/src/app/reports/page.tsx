@@ -89,6 +89,8 @@ export default function ReportsPage() {
   const [isGeneratingShare, setIsGeneratingShare] = useState(false);
   const [generatedShare, setGeneratedShare] = useState<ShareInfo | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -173,13 +175,11 @@ export default function ReportsPage() {
 
   const handleOpenPreview = async () => {
     setShowPreviewModal(true);
-    if (!previewData) {
-      try {
-        const data = await api.getReportPreview();
-        setPreviewData(data);
-      } catch (err) {
-        console.error("Failed to load preview data", err);
-      }
+    try {
+      const data = await api.getReportPreview();
+      setPreviewData(data);
+    } catch (err: any) {
+      setExportError(categorizeApiError(err).message || "Failed to load report preview.");
     }
   };
 
@@ -188,6 +188,7 @@ export default function ReportsPage() {
     if (!projectName.trim()) return;
     setIsSavingProject(true);
     setSaveSuccessMsg("");
+    setSaveError(null);
     try {
       const res = await api.saveProject(projectName, projectDesc);
       setSaveSuccessMsg("Project saved successfully!");
@@ -198,7 +199,7 @@ export default function ReportsPage() {
         setSaveSuccessMsg("");
       }, 1200);
     } catch (err: any) {
-      setExportError("Failed to save project: " + (err.response?.data?.detail || err.message));
+      setSaveError("Failed to save project: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsSavingProject(false);
     }
@@ -279,6 +280,7 @@ export default function ReportsPage() {
   const handleCreateShare = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsGeneratingShare(true);
+    setShareError(null);
     try {
       const res = await api.createShare({
         title: shareTitle,
@@ -288,7 +290,7 @@ export default function ReportsPage() {
       });
       setGeneratedShare(res.share);
     } catch (err: any) {
-      setExportError("Failed to create share link: " + (err.response?.data?.detail || err.message));
+      setShareError("Failed to create share link: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsGeneratingShare(false);
     }
@@ -297,13 +299,14 @@ export default function ReportsPage() {
   const handleRevokeShare = async () => {
     if (!generatedShare) return;
     setRevokingShare(true);
+    setShareError(null);
     try {
       await api.revokeShare(generatedShare.token);
       setGeneratedShare(null);
       setShowShareModal(false);
       setExportError(null);
     } catch (err: any) {
-      setExportError("Failed to revoke share link: " + (err.response?.data?.detail || err.message));
+      setShareError("Failed to revoke share link: " + (err.response?.data?.detail || err.message));
     } finally {
       setRevokingShare(false);
     }
@@ -389,7 +392,11 @@ export default function ReportsPage() {
               Analytics Reports &amp; Export Depot
             </h1>
             <p className="text-xs text-muted-foreground">
-              Dataset: <strong className="text-foreground">{activeDataset?.metadata.name || "Active Workspace"}</strong> &bull; {activeDataset?.total_rows.toLocaleString()} rows &times; {activeDataset?.total_cols} columns
+              {activeDataset ? (
+                <>Dataset: <strong className="text-foreground">{activeDataset.metadata.name}</strong> &bull; {activeDataset.total_rows.toLocaleString()} rows &times; {activeDataset.total_cols} columns</>
+              ) : (
+                <>Active Workspace Models &amp; Exports</>
+              )}
             </p>
           </div>
 
@@ -545,7 +552,7 @@ export default function ReportsPage() {
                 <h3 className="font-semibold text-base text-foreground mt-2">Executive Excel Dossier (.xlsx)</h3>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Comprehensive 6-sheet workbook with Overview, Data Dictionary, Quality Audit, Cleaning Lineage, and Top Records.
+                Comprehensive 6-sheet workbook with Overview, Column Dictionary, Quality Audit, Cleaning Lineage, Model Leaderboard, and Data Sample.
               </p>
             </div>
             <button
@@ -780,15 +787,15 @@ export default function ReportsPage() {
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
                   <span className="text-[10px] font-mono uppercase text-muted-foreground">Dimensions</span>
                   <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-                    {activeDataset?.total_rows.toLocaleString()} &times; {activeDataset?.total_cols}
+                    {activeDataset ? `${activeDataset.total_rows.toLocaleString()} × ${activeDataset.total_cols}` : "N/A"}
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
                   <span className="text-[10px] font-mono uppercase text-muted-foreground">Quality Score</span>
                   <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-                    {previewData?.quality_summary?.overview?.completeness_score
-                      ? `${previewData.quality_summary.overview.completeness_score.toFixed(1)}%`
-                      : "100.0%"}
+                    {previewData?.quality_summary?.overview?.completeness_score != null
+                      ? `${Number(previewData.quality_summary.overview.completeness_score).toFixed(1)}%`
+                      : "N/A"}
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
@@ -905,6 +912,11 @@ export default function ReportsPage() {
                 <div className="flex items-center space-x-2 p-2.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs border border-emerald-500/20">
                   <Check className="w-4 h-4" />
                   <span>{saveSuccessMsg}</span>
+                </div>
+              )}
+              {saveError && (
+                <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs border border-rose-500/30">
+                  {saveError}
                 </div>
               )}
 
@@ -1070,6 +1082,15 @@ export default function ReportsPage() {
                         >
                           {confirmRestoreId === p.id ? "Confirm Restore?" : "Restore"}
                         </button>
+                        {confirmRestoreId === p.id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreId(null)}
+                            className="px-2 py-1.5 rounded-lg bg-muted text-foreground border border-border text-xs"
+                          >
+                            Cancel
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleDownloadWithSession(api.getProjectBundleUrl(p.id), `${p.name || p.id}.odl.zip`)}
@@ -1100,16 +1121,27 @@ export default function ReportsPage() {
                           <Copy className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <button
-                        onClick={() => handleDeleteProject(p.id)}
-                        className={`p-1.5 rounded-lg transition-colors text-xs ${
-                          confirmDeleteId === p.id ? "bg-rose-600 text-white px-2 font-semibold" : "text-muted-foreground hover:text-red-500"
-                        }`}
-                        title="Delete project"
-                        aria-label={`Delete ${p.name}`}
-                      >
-                        {confirmDeleteId === p.id ? "Confirm Delete?" : <Trash2 className="w-4 h-4" />}
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleDeleteProject(p.id)}
+                          className={`p-1.5 rounded-lg transition-colors text-xs ${
+                            confirmDeleteId === p.id ? "bg-rose-600 text-white px-2 font-semibold" : "text-muted-foreground hover:text-red-500"
+                          }`}
+                          title="Delete project"
+                          aria-label={`Delete ${p.name}`}
+                        >
+                          {confirmDeleteId === p.id ? "Confirm Delete?" : <Trash2 className="w-4 h-4" />}
+                        </button>
+                        {confirmDeleteId === p.id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 rounded-lg bg-muted text-foreground border border-border text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1139,12 +1171,19 @@ export default function ReportsPage() {
                 onClick={() => {
                   setShowShareModal(false);
                   setGeneratedShare(null);
+                  setShareError(null);
                 }}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {shareError && (
+              <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs border border-rose-500/30">
+                {shareError}
+              </div>
+            )}
 
             {!generatedShare ? (
               <form onSubmit={handleCreateShare} className="space-y-4">

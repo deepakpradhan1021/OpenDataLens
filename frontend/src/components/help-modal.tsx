@@ -314,7 +314,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                     <span>Visual Analytics Studio (/visualize)</span>
                   </div>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    8 interactive chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Correlation Heatmap) with aggregations (Sum, Mean, Count) and SVG/PNG exports.
+                    9 interactive chart architectures (Bar, Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, Correlation Heatmap) with aggregations (Sum, Mean, Count) and SVG/PNG exports.
                   </p>
                 </div>
 
@@ -373,7 +373,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
           {activeTab === "formats" && (
             <div className="space-y-3">
               <h3 className="font-semibold text-sm text-foreground">Supported File Formats &amp; Specifications</h3>
-              <div className="border border-border rounded-xl overflow-hidden">
+              <div className="border border-border rounded-xl overflow-x-auto">
                 <table className="w-full text-left text-[11px]">
                   <thead className="bg-muted/40 border-b border-border text-muted-foreground font-semibold">
                     <tr>
@@ -453,7 +453,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
               <div>
                 <h3 className="font-semibold text-sm text-foreground">Technical Documentation &amp; API Specifications</h3>
                 <p className="text-muted-foreground text-xs leading-relaxed mt-0.5">
-                  OpenDataLens provides 4 comprehensive Markdown manuals in the repository, along with live FastAPI Swagger documentation and system health diagnostics.
+                  OpenDataLens provides 6 comprehensive Markdown manuals in the repository, along with live FastAPI Swagger documentation and system health diagnostics.
                 </p>
               </div>
 
@@ -546,6 +546,24 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                       </div>
                       <p className="text-[11px] text-muted-foreground leading-snug">
                         Render 50s cold-start spinups, 25MB upload limits, and IndexedDB quota recovery.
+                      </p>
+                    </div>
+                    <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />
+                  </a>
+
+                  <a
+                    href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/MONITORING.md"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 transition-colors flex items-start justify-between group"
+                  >
+                    <div className="space-y-1 pr-2">
+                      <div className="font-medium text-xs text-foreground flex items-center gap-1.5">
+                        <BarChart2 className="size-3.5 text-emerald-500 shrink-0" />
+                        <span>docs/MONITORING.md</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Production telemetry ring buffers, structured JSON logging &amp; audit trails.
                       </p>
                     </div>
                     <ExternalLink className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-0.5" />

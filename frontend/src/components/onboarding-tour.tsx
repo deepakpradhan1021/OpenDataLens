@@ -47,7 +47,7 @@ export const TOUR_STEPS = [
     title: "Interactive Multi-Chart Studio",
     badge: "Visual Analytics",
     description:
-      "Generate 8 responsive chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, and 2D Correlation Heatmap) with custom aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.",
+      "Generate 9 responsive chart architectures (Bar, Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, and 2D Correlation Heatmap) with custom aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.",
     icon: BarChart2,
     route: "/visualize",
     actionText: "Next",

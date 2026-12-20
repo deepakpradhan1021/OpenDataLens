@@ -241,18 +241,19 @@ export default function QualityPage() {
       setQuality(q);
       setIsOfflineMode(false);
       const cols = Object.keys(q.missing_summary);
+      const numCols = q.column_types?.numeric || [];
       if (cols.length > 0) {
         setSelectedCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
-        setImputeCol((prev) => prev || cols[0]);
-        setTypeCol((prev) => prev || cols[0]);
-        setOutlierCol((prev) => prev || q.column_types.numeric[0] || cols[0]);
-        setSortCol((prev) => prev || cols[0]);
-        setNormalizeCol((prev) => prev || q.column_types.numeric[0] || cols[0]);
-        setDropCol((prev) => prev || cols[0]);
-        setFilterCol((prev) => prev || cols[0]);
+        setImputeCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setTypeCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setOutlierCol((prev) => (prev && numCols.includes(prev) ? prev : (numCols[0] || cols[0])));
+        setSortCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setNormalizeCol((prev) => (prev && numCols.includes(prev) ? prev : (numCols[0] || cols[0])));
+        setDropCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setFilterCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
       }
-      refreshHistory();
-      refreshCheckpoints();
+      await refreshHistory();
+      await refreshCheckpoints();
 
       workspaceSync.queueAutoSave({
         analysis_history: {
@@ -351,6 +352,14 @@ export default function QualityPage() {
     fetchQuality();
   }, [fetchQuality]);
 
+  useEffect(() => {
+    const onDatasetMutated = () => {
+      fetchQuality();
+    };
+    window.addEventListener("opendatalens_dataset_mutated", onDatasetMutated);
+    return () => window.removeEventListener("opendatalens_dataset_mutated", onDatasetMutated);
+  }, [fetchQuality]);
+
   const fetchColumnDistribution = (colName: string) => {
     if (!colName) return;
     setDistLoading(true);
@@ -373,7 +382,7 @@ export default function QualityPage() {
     if (selectedCol) {
       fetchColumnDistribution(selectedCol);
     }
-  }, [selectedCol]);
+  }, [selectedCol, quality]);
 
   const syncCommittedDataset = async (maxRetries: number = 2): Promise<boolean> => {
     let lastError: any = null;
@@ -1082,7 +1091,11 @@ export default function QualityPage() {
               ].map((t) => (
                 <button
                   key={t.id}
-                  onClick={() => setActiveCleanTool(t.id as any)}
+                  onClick={() => {
+                    setActiveCleanTool(t.id as any);
+                    setPreviewData(null);
+                    setPendingAction(null);
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                     activeCleanTool === t.id
                       ? "bg-emerald-600 text-white shadow-sm"
@@ -1473,6 +1486,11 @@ export default function QualityPage() {
             {activeCleanTool === "normalize" && (
               <div className="space-y-3">
                 <div className="text-xs font-medium text-foreground">Normalize / Standardize Numeric Feature</div>
+                {numericColumns.length === 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200">
+                    No numeric columns detected in the active dataset. Convert a column to numeric first to apply scaling.
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
                   <div>
                     <label className="text-[11px] text-muted-foreground block mb-1">Numeric Column</label>
@@ -2311,7 +2329,7 @@ export default function QualityPage() {
         {/* Charts Section */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Missing Values Chart */}
-          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="min-w-0 rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-semibold text-sm text-foreground">Missing Values Ratio by Feature (%)</h3>
               <span className="text-xs font-mono text-muted-foreground">Threshold: 0% Ideal</span>
@@ -2326,18 +2344,18 @@ export default function QualityPage() {
                     stroke="currentColor"
                     className="text-muted-foreground"
                     fontSize={11}
-                    interval={0}
+                    interval="preserveStartEnd"
                     angle={-20}
                     textAnchor="end"
                   />
                   <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} domain={[0, 100]} unit="%" />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "var(--background)",
-                      border: "1px solid var(--border)",
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
                       borderRadius: "8px",
                       fontSize: "12px",
-                      color: "var(--foreground)",
+                      color: "hsl(var(--foreground))",
                     }}
                   />
                   <Bar dataKey="missingPct" fill="#10B981">
@@ -2354,7 +2372,7 @@ export default function QualityPage() {
           </div>
 
           {/* Feature Distribution Inspector */}
-          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="min-w-0 rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-semibold text-sm text-foreground">Feature Distribution Inspector</h3>
               <select
@@ -2397,15 +2415,15 @@ export default function QualityPage() {
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={distData.categories || []}>
                       <CartesianGrid strokeDasharray="2 2" stroke="currentColor" className="opacity-10" vertical={false} />
-                      <XAxis dataKey="category" stroke="currentColor" className="text-muted-foreground" fontSize={10} interval={0} angle={-15} textAnchor="end" />
+                      <XAxis dataKey="category" stroke="currentColor" className="text-muted-foreground" fontSize={10} interval="preserveStartEnd" angle={-15} textAnchor="end" />
                       <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "var(--background)",
-                          border: "1px solid var(--border)",
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
                           borderRadius: "8px",
                           fontSize: "12px",
-                          color: "var(--foreground)",
+                          color: "hsl(var(--foreground))",
                         }}
                       />
                       <Bar dataKey="count" fill="#10B981" />
@@ -2438,11 +2456,11 @@ export default function QualityPage() {
                       <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "var(--background)",
-                          border: "1px solid var(--border)",
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
                           borderRadius: "8px",
                           fontSize: "12px",
-                          color: "var(--foreground)",
+                          color: "hsl(var(--foreground))",
                         }}
                       />
                       <Bar dataKey="count" fill="#10B981" />

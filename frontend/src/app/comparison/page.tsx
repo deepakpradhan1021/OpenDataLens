@@ -78,6 +78,7 @@ export default function ComparisonPage() {
   // Experiments state
   const [experiments, setExperiments] = useState<ExperimentRun[]>([]);
   const [expLoading, setExpLoading] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
 
   // Metric to chart
   const [selectedMetric, setSelectedMetric] = useState<string>("");
@@ -159,42 +160,59 @@ export default function ComparisonPage() {
   useEffect(() => {
     if (!selectedModel) return;
     setDiagLoading(true);
+    setTabError(null);
     api.getModelDiagnostics(selectedModel)
       .then(setDiagnostics)
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        setTabError(categorizeApiError(err).message || "Failed to load model diagnostics.");
+      })
       .finally(() => setDiagLoading(false));
   }, [selectedModel]);
 
   useEffect(() => {
     if (activeTab === "explainability") {
       setExplainLoading(true);
+      setTabError(null);
       api.getExplainability(selectedModel)
         .then(setExplainData)
-        .catch(console.error)
-        .finally(() => setExplainLoading(false));
-
-      setSampleLoading(true);
-      api.explainSample(sampleIdx, selectedModel)
-        .then((res) => {
-          setSampleExplanation(res);
-          if (res?.feature_values) {
-            const initMap: Record<string, string> = {};
-            res.feature_values.forEach((fv: any) => {
-              initMap[fv.feature] = String(fv.value ?? "");
-            });
-            setPredictInputs((prev) => (Object.keys(prev).length === 0 ? initMap : prev));
-          }
+        .catch((err) => {
+          console.error(err);
+          setTabError(categorizeApiError(err).message || "Failed to compute feature explainability.");
         })
-        .catch(() => {})
-        .finally(() => setSampleLoading(false));
+        .finally(() => setExplainLoading(false));
     }
     if (activeTab === "experiments") {
       setExpLoading(true);
+      setTabError(null);
       api.getExperiments()
         .then((res) => setExperiments(res.experiments || []))
-        .catch(console.error)
+        .catch((err) => {
+          console.error(err);
+          setTabError(categorizeApiError(err).message || "Failed to load experiment history.");
+        })
         .finally(() => setExpLoading(false));
     }
+  }, [activeTab, selectedModel]);
+
+  useEffect(() => {
+    if (activeTab !== "explainability") return;
+    setSampleLoading(true);
+    api.explainSample(sampleIdx, selectedModel)
+      .then((res) => {
+        setSampleExplanation(res);
+        if (res?.feature_values) {
+          const initMap: Record<string, string> = {};
+          res.feature_values.forEach((fv: any) => {
+            initMap[fv.feature] = String(fv.value ?? "");
+          });
+          setPredictInputs((prev) => (Object.keys(prev).length === 0 ? initMap : prev));
+        }
+      })
+      .catch((err) => {
+        console.error(err);
+      })
+      .finally(() => setSampleLoading(false));
   }, [activeTab, selectedModel, sampleIdx]);
 
   const handleDownloadModel = async (modelName: string) => {
@@ -333,8 +351,17 @@ export default function ComparisonPage() {
           </div>
         </div>
 
+        {(downloadError || tabError) && (
+          <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-2">
+            <span>{downloadError || tabError}</span>
+            <button type="button" onClick={() => { setDownloadError(null); setTabError(null); }} className="underline text-[11px] shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Navigation Tabs */}
-        <div aria-label="Model comparison sections" className="flex items-center space-x-2 border-b border-border pb-2">
+        <div aria-label="Model comparison sections" className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
           <button
             type="button"
             aria-pressed={activeTab === "leaderboard"}
@@ -459,7 +486,7 @@ export default function ComparisonPage() {
 
             {/* Metric Comparison Bar Chart */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
+              <div className="min-w-0 p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold text-sm text-foreground">Algorithm Benchmark Comparison</h3>
                   <select
@@ -501,7 +528,7 @@ export default function ComparisonPage() {
               </div>
 
               {/* Model Diagnostics Inspector */}
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
+              <div className="min-w-0 p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="font-semibold text-sm text-foreground">Active Inspector: {selectedModel}</h3>
@@ -831,7 +858,14 @@ export default function ComparisonPage() {
 
                 <button
                   type="button"
-                  onClick={() => api.downloadFileWithAuth(api.exportExperimentsUrl(), "experiments.json")}
+                  onClick={async () => {
+                    try {
+                      setDownloadError(null);
+                      await api.downloadFileWithAuth(api.exportExperimentsUrl(), "experiments.json");
+                    } catch (err: any) {
+                      setDownloadError(categorizeApiError(err).message || "Failed to export experiment history.");
+                    }
+                  }}
                   className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />

@@ -347,21 +347,20 @@ export default function VisualizePage() {
         });
         if (!cancelled) {
           setServerChartResponse(resp);
-          workspaceSync.queueAutoSave({
-            visualizations: {
-              workspace_id: getWorkspaceId(),
-              active_chart_type: chartType,
-              x_axis_col: xAxisCol,
-              y_axis_col: yAxisCol || "",
-              aggregation: aggregation,
-              bins: bins,
-              bin_numeric: binNumeric,
-              sort_by: sortBy,
-              top_n: topN,
-              saved_presets: savedPresets,
-              updated_at: new Date().toISOString(),
-            },
-          });
+            workspaceSync.queueAutoSave({
+              visualizations: {
+                workspace_id: getWorkspaceId(),
+                active_chart_type: chartType,
+                x_axis_col: xAxisCol,
+                y_axis_col: yAxisCol || "",
+                aggregation: aggregation,
+                bins: bins,
+                bin_numeric: binNumeric,
+                sort_by: sortBy,
+                top_n: topN,
+                updated_at: new Date().toISOString(),
+              } as any,
+            });
         }
       } catch (err) {
         if (!cancelled) {
@@ -394,7 +393,6 @@ export default function VisualizePage() {
     debouncedMinThreshold,
     debouncedFilterKeyword,
     colorByCol,
-    savedPresets,
   ]);
 
   // Aggregated Chart Data Computation (Client Fallback)
@@ -523,6 +521,56 @@ export default function VisualizePage() {
       return binnedResult;
     }
 
+    // 1b. Boxplot quartile summary (Client Offline Fallback)
+    if (chartType === "boxplot") {
+      const computeStats = (vals: number[], label: string) => {
+        const sorted = [...vals].sort((a, b) => a - b);
+        const q = (p: number) => {
+          if (sorted.length === 1) return sorted[0];
+          const pos = (sorted.length - 1) * p;
+          const lo = Math.floor(pos);
+          const hi = Math.ceil(pos);
+          return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+        };
+        return {
+          name: label,
+          min: Number(sorted[0].toFixed(3)),
+          q25: Number(q(0.25).toFixed(3)),
+          median: Number(q(0.5).toFixed(3)),
+          q75: Number(q(0.75).toFixed(3)),
+          max: Number(sorted[sorted.length - 1].toFixed(3)),
+          value: Number(q(0.5).toFixed(3)),
+          count: sorted.length,
+        };
+      };
+
+      const valCol =
+        yAxisCol && numericalColumns.includes(yAxisCol)
+          ? yAxisCol
+          : numericalColumns.includes(xAxisCol)
+          ? xAxisCol
+          : numericalColumns[0];
+      if (!valCol) return [];
+
+      if (yAxisCol && valCol === yAxisCol && !numericalColumns.includes(xAxisCol)) {
+        const grouped: Record<string, number[]> = {};
+        rows.forEach((r) => {
+          const v = Number(r[valCol]);
+          if (!isNaN(v) && isFinite(v)) {
+            const k = String(r[xAxisCol] ?? "Unknown");
+            (grouped[k] ||= []).push(v);
+          }
+        });
+        return Object.entries(grouped)
+          .filter(([, arr]) => arr.length > 0)
+          .sort((a, b) => b[1].length - a[1].length)
+          .slice(0, topN)
+          .map(([k, arr]) => computeStats(arr, k));
+      }
+      const nums = rows.map((r) => Number(r[valCol])).filter((v) => !isNaN(v) && isFinite(v));
+      return nums.length > 0 ? [computeStats(nums, valCol)] : [];
+    }
+
     // 4. Categorical / Discrete Grouped Aggregation (Bar, Line, Area, Pie, Donut)
     const groups: { [key: string]: number[] } = {};
     rows.forEach((r) => {
@@ -633,7 +681,7 @@ export default function VisualizePage() {
     if (
       serverChartResponse &&
       serverChartResponse.chart_type === chartType &&
-      serverChartResponse.x_col === xAxisCol &&
+      (!serverChartResponse.x_col || serverChartResponse.x_col === xAxisCol) &&
       Array.isArray(serverChartResponse.data)
     ) {
       return serverChartResponse.data as any[];
@@ -673,7 +721,7 @@ export default function VisualizePage() {
     if (
       serverChartResponse &&
       serverChartResponse.chart_type === chartType &&
-      serverChartResponse.x_col === xAxisCol
+      (!serverChartResponse.x_col || serverChartResponse.x_col === xAxisCol || chartType === "heatmap")
     ) {
       return serverChartResponse.insights;
     }
@@ -897,7 +945,7 @@ export default function VisualizePage() {
               <span>Interactive Multi-Chart Studio</span>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Synthesize 7+ chart architectures, histograms, correlation heatmaps, and high-res vector exports from {dataset.metadata.name} ({dataset.total_rows.toLocaleString()} rows).
+              Synthesize 9 chart architectures (bars, box plots, histograms, correlation heatmaps) and high-res vector exports from {dataset.metadata.name} ({dataset.total_rows.toLocaleString()} rows).
             </p>
           </div>
 
@@ -947,7 +995,7 @@ export default function VisualizePage() {
           learnMoreText="Visualization guide"
           variant="emerald"
         >
-          Select from 7+ chart types or review distribution histograms. Choose categorical axes for grouping and numerical columns for value plotting. All charts render entirely client-side and can be exported as publication-ready PNG or SVG files without internet access.
+          Select from 9 chart types including grouped bars, box plots, continuous histograms, and correlation heatmaps. Server-side Pandas aggregations power full-dataset calculations online, with automatic offline browser fallback and local PNG/SVG export.
         </ContextTip>
 
         {/* Export Notification Toast */}
@@ -1319,7 +1367,7 @@ export default function VisualizePage() {
           </div>
 
           {/* Chart Display Canvas */}
-          <div className="lg:col-span-3 space-y-6">
+          <div className="lg:col-span-3 min-w-0 space-y-6">
             <div className="p-6 rounded-2xl border border-border bg-card space-y-5 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
                 <div>
@@ -1428,8 +1476,8 @@ export default function VisualizePage() {
                       Dataset requires at least 2 numeric columns for correlation heatmap.
                     </div>
                   ) : (
-                    <div className="h-full overflow-auto flex flex-col items-center justify-center p-2">
-                      <div className="inline-block border border-border rounded-xl overflow-hidden shadow-sm">
+                    <div className="h-full w-full overflow-auto p-2">
+                      <div className="inline-block min-w-max mx-auto border border-border rounded-xl overflow-hidden shadow-sm">
                         <table className="text-xs font-mono border-collapse">
                           <thead>
                             <tr className="bg-muted">
@@ -1508,6 +1556,7 @@ export default function VisualizePage() {
                         <XAxis dataKey="name" stroke="#71717A" fontSize={11} interval={0} angle={-20} textAnchor="end" />
                         <YAxis stroke="#71717A" fontSize={11} domain={["auto", "auto"]} />
                         <Tooltip
+                          contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "10px", fontSize: "12px", color: "hsl(var(--foreground))" }}
                           formatter={(val: any, name: any) => [Number(val).toFixed(3), String(name)]}
                         />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
@@ -1629,7 +1678,7 @@ export default function VisualizePage() {
                     <span className="font-semibold text-foreground">Underlying Aggregation Table</span>
                     <span className="font-mono text-muted-foreground">{activeChartData.length} records</span>
                   </div>
-                  <div className="max-h-48 overflow-y-auto rounded-xl border border-border">
+                  <div className="max-h-48 overflow-auto rounded-xl border border-border">
                     <table className="w-full text-left text-xs font-mono">
                       <thead className="bg-muted text-muted-foreground uppercase text-[10px]">
                         <tr>

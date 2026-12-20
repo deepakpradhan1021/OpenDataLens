@@ -133,9 +133,22 @@ class WorkspaceSyncService {
     }
 
     this.setStatus("unsaved", "Unsaved changes");
+    const prev = this.pendingSnapshot || {};
     this.pendingSnapshot = {
-      ...(this.pendingSnapshot || {}),
+      ...prev,
       ...partial,
+      ...(prev.transformations || partial.transformations
+        ? { transformations: { ...(prev.transformations || {}), ...(partial.transformations || {}) } as any }
+        : {}),
+      ...(prev.visualizations || partial.visualizations
+        ? { visualizations: { ...(prev.visualizations || {}), ...(partial.visualizations || {}) } as any }
+        : {}),
+      ...(prev.analysis_history || partial.analysis_history
+        ? { analysis_history: { ...(prev.analysis_history || {}), ...(partial.analysis_history || {}) } as any }
+        : {}),
+      ...(prev.model_results || partial.model_results
+        ? { model_results: { ...(prev.model_results || {}), ...(partial.model_results || {}) } as any }
+        : {}),
     };
     this.hasPendingSave = true;
 
@@ -286,10 +299,18 @@ class WorkspaceSyncService {
       fullSnapshot = {
         metadata: updatedMeta,
         dataset: datasetToPersist,
-        transformations: snapshotToSave.transformations,
-        visualizations: snapshotToSave.visualizations,
-        analysis_history: snapshotToSave.analysis_history,
-        model_results: snapshotToSave.model_results,
+        transformations: snapshotToSave.transformations
+          ? { ...(await localDB.getTransformations(workspaceId) || {}), ...snapshotToSave.transformations }
+          : undefined,
+        visualizations: snapshotToSave.visualizations
+          ? { ...(await localDB.getVisualizations(workspaceId) || {}), ...snapshotToSave.visualizations }
+          : undefined,
+        analysis_history: snapshotToSave.analysis_history
+          ? { ...(await localDB.getAnalysisHistory(workspaceId) || {}), ...snapshotToSave.analysis_history }
+          : undefined,
+        model_results: snapshotToSave.model_results
+          ? { ...(await localDB.getModelResults(workspaceId) || {}), ...snapshotToSave.model_results }
+          : undefined,
       };
 
       await localDB.saveFullWorkspace(fullSnapshot);

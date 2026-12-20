@@ -238,14 +238,14 @@ export default function SharePage({ params }: SharePageProps) {
           <div className="p-5 rounded-2xl border border-border bg-card text-center space-y-1 shadow-sm">
             <span className="text-[10px] font-mono uppercase text-muted-foreground font-semibold">Completeness</span>
             <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {data.quality_overview.completeness_score.toFixed(1)}%
+              {Number(data.quality_overview?.completeness_score ?? 100).toFixed(1)}%
             </div>
           </div>
 
           <div className="p-5 rounded-2xl border border-border bg-card text-center space-y-1 shadow-sm">
             <span className="text-[10px] font-mono uppercase text-muted-foreground font-semibold">Health Score</span>
             <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {data.quality_overview.health_score.toFixed(1)}%
+              {Number(data.quality_overview?.health_score ?? 100).toFixed(1)}%
             </div>
           </div>
 
@@ -258,6 +258,7 @@ export default function SharePage({ params }: SharePageProps) {
         </div>
 
         {/* Quality Audit Table */}
+        {(!report?.sections || report.sections.includes("quality")) && (
         <div className="p-6 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
           <h3 className="text-sm font-bold text-foreground">Data Quality &amp; Structural Overview</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
@@ -275,9 +276,10 @@ export default function SharePage({ params }: SharePageProps) {
             </div>
           </div>
         </div>
+        )}
 
         {/* Data Cleaning Lineage */}
-        {data.clean_history.length > 0 && (
+        {(!report?.sections || report.sections.includes("cleaning")) && data.clean_history.length > 0 && (
           <div className="p-6 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
             <h3 className="text-sm font-bold text-foreground">Data Cleaning Lineage Trail</h3>
             <div className="overflow-x-auto border border-border rounded-xl">
@@ -306,7 +308,7 @@ export default function SharePage({ params }: SharePageProps) {
         )}
 
         {/* Machine Learning Model Scoreboard */}
-        {data.ml.leaderboard.length > 0 && (
+        {(!report?.sections || report.sections.includes("ml")) && data.ml.leaderboard.length > 0 && (
           <div className="p-6 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
             <h3 className="text-sm font-bold text-foreground">Machine Learning Model Scoreboard</h3>
             <div className="overflow-x-auto border border-border rounded-xl">
@@ -322,7 +324,7 @@ export default function SharePage({ params }: SharePageProps) {
                   {data.ml.leaderboard.map((m: any, idx: number) => (
                     <tr key={idx} className="hover:bg-muted/30">
                       <td className="p-3 font-semibold text-foreground">{m.model_name}</td>
-                      <td className="p-3 font-mono text-muted-foreground">{m.fit_time.toFixed(3)}s</td>
+                      <td className="p-3 font-mono text-muted-foreground">{Number(m.fit_time ?? 0).toFixed(3)}s</td>
                       <td className="p-3 font-mono text-emerald-600 dark:text-emerald-400">
                         {Object.entries(m.metrics)
                           .map(([k, v]) => `${k}: ${typeof v === "number" ? v.toFixed(4) : v}`)
@@ -337,7 +339,7 @@ export default function SharePage({ params }: SharePageProps) {
         )}
 
         {/* Data Sample Preview */}
-        {data.preview_records && data.preview_records.length > 0 && (
+        {(!report?.sections || report.sections.includes("preview") || report.sections.includes("sample")) && data.preview_records && data.preview_records.length > 0 && (
           <div className="p-6 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
             <h3 className="text-sm font-bold text-foreground">Sample Records Preview</h3>
             <div className="overflow-x-auto border border-border rounded-xl">

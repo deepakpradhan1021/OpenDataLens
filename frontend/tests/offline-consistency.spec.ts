@@ -16,10 +16,10 @@ function generate10kCsv(rowCount: number = 10200): string {
   return lines.join("\n");
 }
 
-const TEST_WORKSPACE_ID = `test_ws_722_${Date.now()}`;
-
 test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verification", () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    const safeId = (testInfo.testId || "t").replace(/[^a-zA-Z0-9_-]/g, "").slice(-12);
+    const perTestWorkspaceId = `test_ws_722_${Date.now()}_${safeId}_${Math.random().toString(36).slice(2, 7)}`;
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.addInitScript((wsId) => {
       (window as any).__OPENDATALENS_TEST_MODE__ = true;
@@ -27,7 +27,7 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
         window.localStorage.setItem("opendatalens_workspace_id", wsId);
       }
       window.localStorage.setItem("opendatalens_tour_seen", "true");
-    }, TEST_WORKSPACE_ID);
+    }, perTestWorkspaceId);
   });
 
   test("1. Full 15-step workflow: 10,200 row upload -> clean -> checkpoint -> undo/redo -> restore -> offline chart parity", async ({ page }) => {

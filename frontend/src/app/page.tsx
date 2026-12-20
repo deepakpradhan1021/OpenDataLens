@@ -23,7 +23,8 @@ import {
   HelpCircle,
   FileSpreadsheet,
 } from "lucide-react";
-import { api, categorizeApiError } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
+import { workspaceSync } from "@/lib/workspace-sync";
 import { DatasetPreviewResponse } from "@/lib/types";
 import { Ring } from "@/components/loading-ui/ring";
 
@@ -103,24 +104,24 @@ const WORKFLOW_STEPS = [
   },
   {
     step: "03",
+    title: "Visual Analytics Studio",
+    desc: "Explore 9 interactive chart types (grouped bars, box plots, histograms, correlation heatmaps) with full-dataset Pandas aggregations and offline PNG/SVG export.",
+    href: "/visualize",
+    icon: BarChart2,
+    color: "text-teal-400",
+  },
+  {
+    step: "04",
     title: "Leak-Free ML Studio",
-    desc: "Stratified splitting with preprocessors fitted strictly on training folds to prevent distribution leakage.",
+    desc: "Stratified splitting with preprocessors fitted strictly on training folds plus Dummy sanity baselines and K-Means 2D PCA clustering.",
     href: "/studio",
     icon: Cpu,
     color: "text-indigo-400",
   },
   {
-    step: "04",
-    title: "Leaderboard & Scoreboard",
-    desc: "Multi-model tournament ranking with 5-Fold Cross Validation mean ± standard deviation scores.",
-    href: "/comparison",
-    icon: BarChart2,
-    color: "text-amber-400",
-  },
-  {
     step: "05",
-    title: "Explainable AI (XAI)",
-    desc: "Permutation feature importance on test splits (accounting for correlated feature redundancy) and native estimator weights.",
+    title: "Leaderboard & Scoreboard",
+    desc: "Multi-model 5-Fold CV ranking, ROC/PR metrics, Permutation Importance (XAI), local perturbation attribution, and live What-If inference.",
     href: "/comparison",
     icon: BrainCircuit,
     color: "text-purple-400",
@@ -128,15 +129,15 @@ const WORKFLOW_STEPS = [
   {
     step: "06",
     title: "Data Drift Detection",
-    desc: "On-demand distribution shift analysis via Population Stability Index (PSI) and Kolmogorov-Smirnov tests.",
+    desc: "On-demand distribution shift analysis via Population Stability Index (PSI), Kolmogorov-Smirnov tests, and Total Variation Distance.",
     href: "/drift",
     icon: Activity,
     color: "text-rose-400",
   },
   {
     step: "07",
-    title: "Audits & Model Export",
-    desc: "Synthesize full Markdown/HTML/JSON dossiers and download serializable Scikit-learn .joblib binaries.",
+    title: "Audits, Projects & Sharing",
+    desc: "Synthesize PDF/Excel/HTML dossiers, download .joblib models or .odl project bundles, and share password-protected links.",
     href: "/reports",
     icon: FileCode,
     color: "text-sky-400",
@@ -172,6 +173,27 @@ export default function HomePage() {
       const data = await api.loadCuratedDataset(datasetId);
       setLoadedDataset(data);
       setLoadSuccess(true);
+      try {
+        const fullCsv = await api.downloadDatasetCsvText(data.session_id || getWorkspaceId());
+        if (typeof fullCsv === "string" && fullCsv.length > 0) {
+          await workspaceSync.saveDatasetSnapshotImmediately({
+            workspace_id: data.session_id || getWorkspaceId(),
+            metadata: data.metadata,
+            columns: data.columns,
+            records: data.records,
+            total_rows: data.total_rows,
+            total_cols: data.total_cols,
+            memory_mb: data.memory_mb,
+            raw_csv: fullCsv,
+            raw_csv_omitted_for_quota: false,
+            is_full_dataset: true,
+            is_preview_only: false,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Best-effort offline IndexedDB seed from quick-load
+      }
     } catch (e: any) {
       console.error("Failed to load preset dataset", e);
       const cat = categorizeApiError(e);
@@ -327,13 +349,27 @@ export default function HomePage() {
                   </button>
                 )}
                 {loadSuccess && (
-                  <Link
-                    href="/quality"
-                    className="inline-flex items-center space-x-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline transition-colors"
-                  >
-                    <span>Run Quality Audit</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
+                  <>
+                    <Link
+                      href="/explorer"
+                      className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                    >
+                      <span>Open Explorer</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                    <Link
+                      href="/visualize"
+                      className="inline-flex items-center space-x-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline transition-colors"
+                    >
+                      <span>Visualize</span>
+                    </Link>
+                    <Link
+                      href="/quality"
+                      className="inline-flex items-center space-x-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline transition-colors"
+                    >
+                      <span>Quality Audit</span>
+                    </Link>
+                  </>
                 )}
               </div>
             </div>

@@ -109,13 +109,17 @@ export function Navigation() {
   }, [refreshActiveDataset]);
 
   useEffect(() => {
-    // Check and initialize server-verified Workspace ID
+    // Check and initialize server-verified Workspace ID before refreshing active dataset
     setWorkspaceId(getWorkspaceId());
-    api.initializeSession().then((token) => {
-      if (token) setWorkspaceId(token);
-    });
+    api.initializeSession()
+      .then((token) => {
+        if (token) setWorkspaceId(token);
+      })
+      .finally(() => {
+        checkConnection();
+      });
 
-    // Subscribe to global cold-start state and initialize session/health once on mount
+    // Subscribe to global cold-start state
     const unsubscribe = subscribeColdStart((status) => {
       if (status.isWaking) {
         setApiHealth("waking");
@@ -126,15 +130,18 @@ export function Navigation() {
       }
     });
 
-    checkConnection();
-
     return () => {
       unsubscribe();
     };
   }, [checkConnection]);
 
-  // Refresh active dataset name cleanly on route transitions without re-running /sessions/init
+  // Refresh active dataset name cleanly on subsequent route transitions
+  const hasMountedRef = useRef(false);
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
     refreshActiveDataset();
   }, [pathname, refreshActiveDataset]);
 
@@ -144,6 +151,7 @@ export function Navigation() {
     setOptionsDropdownOpen(false);
     setDatasetDropdownOpen(false);
     setMobileMenuOpen(false);
+    setConfirmingReset(false);
   }, [pathname]);
 
   // Close dropdowns on outside click or Escape key
@@ -765,18 +773,41 @@ export function Navigation() {
               </Link>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                handleClearWorkspace();
-              }}
-              disabled={clearing}
-              className="w-full mt-2 flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border/80 bg-muted/20 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 text-xs font-medium transition-colors"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Reset Workspace</span>
-            </button>
+            {!confirmingReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(true)}
+                disabled={clearing}
+                className="w-full mt-2 flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border/80 bg-muted/20 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 text-xs font-medium transition-colors"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Reset Workspace</span>
+              </button>
+            ) : (
+              <div className="mt-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-2 text-xs">
+                <div className="font-semibold text-rose-700 dark:text-rose-300 text-center">Clear active workspace &amp; models?</div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleClearWorkspace();
+                    }}
+                    disabled={clearing}
+                    className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingReset(false)}
+                    className="px-3 py-1.5 rounded-lg bg-card border border-border text-foreground hover:bg-muted font-medium"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 4. Full-width Launch ML Studio CTA */}
