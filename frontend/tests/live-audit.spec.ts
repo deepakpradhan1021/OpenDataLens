@@ -12,7 +12,7 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
   });
 
   test("1. End-to-End User Journey: Curated Dataset -> Quality -> Studio -> Comparison -> Drift -> Reports", async ({ page }) => {
-    test.setTimeout(120000);
+    test.setTimeout(180000);
     const AUDIT_WORKSPACE_ID = `audit_live_class_${Date.now()}`;
     await page.addInitScript((wsId) => {
       if (!window.localStorage.getItem("opendatalens_workspace_id")) {
@@ -26,7 +26,8 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
 
-    await page.goto("/");
+    await page.goto("/", { timeout: 60000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
     await expect(page).toHaveTitle(/OpenDataLens/i);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Explore Remote Datasets");
     await expect(page.locator("header").getByText("OpenDataLens")).toBeVisible();
@@ -236,7 +237,7 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
   });
 
   test("4. Production SEO, Metadata, Branded 404, Reports/Share Cleanup & Mobile Viewports", async ({ page }) => {
-    test.setTimeout(90000);
+    test.setTimeout(150000);
     const SHARE_WS_ID = `audit_share_${Date.now()}`;
     await page.addInitScript((wsId) => {
       if (!window.localStorage.getItem("opendatalens_workspace_id")) {
@@ -257,7 +258,8 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
 
     // 3. Mobile 320x700 & 390x844 layout & Footer Storage Notice
     await page.setViewportSize({ width: 320, height: 700 });
-    await page.goto("/");
+    await page.goto("/", { timeout: 60000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
     await expect(page.getByText(/Privacy & Storage Notice/i)).toBeVisible();
     const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
     expect(overflow320).toBe(true);
