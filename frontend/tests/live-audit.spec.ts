@@ -15,7 +15,9 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     test.setTimeout(120000);
     const AUDIT_WORKSPACE_ID = `audit_live_class_${Date.now()}`;
     await page.addInitScript((wsId) => {
-      window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      if (!window.localStorage.getItem("opendatalens_workspace_id")) {
+        window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      }
     }, AUDIT_WORKSPACE_ID);
 
     // --- STEP A: HOMEPAGE ---
@@ -50,7 +52,7 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     // --- STEP B: INITIAL DASHBOARD (Empty State) ---
     await page.goto("/dashboard");
     await expect(page.getByRole("heading", { name: "Platform Dashboard" })).toBeVisible({ timeout: 30000 });
-    await expect(page.getByText(/No Dataset Currently Mounted|Switch Dataset/i).first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(/Your workspace is ready|No Dataset Currently Mounted|Switch Dataset/i).first()).toBeVisible({ timeout: 30000 });
     const goToExpBtn = page.getByRole("link", { name: /Go to Dataset Explorer|Switch Dataset/i }).first();
     await expect(goToExpBtn).toBeVisible();
 
@@ -111,8 +113,11 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     await expect(trainBtn).toBeVisible();
     await trainBtn.click();
 
-    // Polling handles training and automatically redirects to /comparison
-    await page.waitForURL("**/comparison", { timeout: 90000 });
+    // Wait for training completion CTA and navigate to /comparison
+    const viewComparisonBtn = page.getByRole("link", { name: /View Comparison/i });
+    await expect(viewComparisonBtn).toBeVisible({ timeout: 90000 });
+    await viewComparisonBtn.click();
+    await page.waitForURL("**/comparison", { timeout: 20000 });
     await expect(page.getByRole("heading", { name: "Model Comparison & Intelligence" })).toBeVisible({ timeout: 20000 });
 
     // --- STEP F: MODEL COMPARISON & EXPLAINABILITY ---
@@ -146,7 +151,7 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
 
     // Verify console is clean of critical application errors
     const appBreakingErrors = consoleErrors.filter(
-      (e) => !e.includes("favicon") && !e.includes("WebGL") && !e.includes("404") && !e.includes("Third-party")
+      (e) => !e.includes("WebGL") && !e.includes("Third-party")
     );
     expect(appBreakingErrors.length).toBe(0);
   });
@@ -155,7 +160,9 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     test.setTimeout(120000);
     const REG_WORKSPACE_ID = `audit_reg_${Date.now()}`;
     await page.addInitScript((wsId) => {
-      window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      if (!window.localStorage.getItem("opendatalens_workspace_id")) {
+        window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      }
     }, REG_WORKSPACE_ID);
 
     // Explorer: Mount Diabetes Progression Benchmark
@@ -182,7 +189,10 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     const trainBtn = page.getByRole("button", { name: /Dispatch Parallel Training Job/i });
     await trainBtn.click();
 
-    await page.waitForURL("**/comparison", { timeout: 60000 });
+    const viewCompBtn = page.getByRole("link", { name: /View Comparison/i });
+    await expect(viewCompBtn).toBeVisible({ timeout: 60000 });
+    await viewCompBtn.click();
+    await page.waitForURL("**/comparison", { timeout: 20000 });
     await expect(page.getByRole("heading", { name: "Model Comparison & Intelligence" })).toBeVisible({ timeout: 20000 });
 
     // Verify scoreboard has regression metrics: R², MAE, RMSE
@@ -194,7 +204,9 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     test.setTimeout(60000);
     const CSV_WORKSPACE_ID = `audit_csv_upload_${Date.now()}`;
     await page.addInitScript((wsId) => {
-      window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      if (!window.localStorage.getItem("opendatalens_workspace_id")) {
+        window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      }
     }, CSV_WORKSPACE_ID);
 
     await page.goto("/explorer");
@@ -221,5 +233,51 @@ test.describe("OpenDataLens Live Production Audit & Full User Journey", () => {
     await expect(page.locator("table").first()).toBeVisible();
     await expect(page.getByText("feature_a").first()).toBeVisible();
     await expect(page.getByText("target").first()).toBeVisible();
+  });
+
+  test("4. Production SEO, Metadata, Branded 404, Reports/Share Cleanup & Mobile Viewports", async ({ page }) => {
+    test.setTimeout(90000);
+    const SHARE_WS_ID = `audit_share_${Date.now()}`;
+    await page.addInitScript((wsId) => {
+      if (!window.localStorage.getItem("opendatalens_workspace_id")) {
+        window.localStorage.setItem("opendatalens_workspace_id", wsId);
+      }
+    }, SHARE_WS_ID);
+
+    // 1. SEO endpoints & favicon
+    expect((await page.request.get("/icon.svg")).status()).toBe(200);
+    const robotsTxt = await (await page.request.get("/robots.txt")).text();
+    expect(robotsTxt).toContain("Disallow: /admin");
+    expect((await page.request.get("/sitemap.xml")).status()).toBe(200);
+
+    // 2. Branded 404 check
+    const nfRes = await page.goto("/phase10-nonexistent-audit-page");
+    expect(nfRes?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Page Not Found" })).toBeVisible();
+
+    // 3. Mobile 320x700 & 390x844 layout & Footer Storage Notice
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto("/");
+    await expect(page.getByText(/Privacy & Storage Notice/i)).toBeVisible();
+    const overflow320 = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+    expect(overflow320).toBe(true);
+
+    // 4. Create & immediately revoke disposable share link to verify clean CRUD + zero stray links
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/explorer");
+    const irisCard = page.locator("div.rounded-2xl").filter({ hasText: "Iris Flower Dataset" });
+    await expect(irisCard).toBeVisible({ timeout: 45000 });
+    await irisCard.getByRole("button", { name: /^Mount$|^Reload$/i }).first().click();
+    await expect(page.getByText(/Active Dataset:\s*iris/i)).toBeVisible({ timeout: 20000 });
+
+    await page.goto("/reports");
+    await expect(page.getByRole("heading", { name: /Analytics Reports/i })).toBeVisible({ timeout: 20000 });
+    await page.getByRole("button", { name: "Share Analysis" }).click();
+    const shareDialog = page.getByRole("dialog", { name: "Share Report Link" });
+    await shareDialog.locator('input[placeholder*="Executive"]').fill("Phase10 Live Audit Disposable Share");
+    await shareDialog.getByRole("button", { name: "Generate Secure Link" }).click();
+    await expect(shareDialog.getByRole("button", { name: /Revoke Link/i })).toBeVisible({ timeout: 15000 });
+    await shareDialog.getByRole("button", { name: /Revoke Link/i }).click();
+    await expect(shareDialog).toHaveCount(0, { timeout: 15000 });
   });
 });

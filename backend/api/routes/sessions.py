@@ -57,16 +57,20 @@ def initialize_guest_session(
                 expires_in=7200
             )
         elif is_valid_raw_session_id(x_session_id):
-            # Client provided a valid raw UUID; sign it to preserve session identity
-            signed_token = sign_session_id(x_session_id)
-            response.headers["X-Session-ID"] = signed_token
-            response.headers["X-Session-Created"] = "true"
-            return SessionInitResponse(
-                session_token=signed_token,
-                session_id=x_session_id.strip(),
-                created_at=time.time(),
-                expires_in=7200
-            )
+            from backend.api.session_store import store
+            from core.project_store import list_projects
+            raw_clean = x_session_id.strip()
+            # Only upgrade a brand-new unused slug; never mint a signature for an already active or project-owning ID.
+            if not store.has_session(raw_clean) and not list_projects(session_id=raw_clean):
+                signed_token = sign_session_id(raw_clean)
+                response.headers["X-Session-ID"] = signed_token
+                response.headers["X-Session-Created"] = "true"
+                return SessionInitResponse(
+                    session_token=signed_token,
+                    session_id=raw_clean,
+                    created_at=time.time(),
+                    expires_in=7200
+                )
 
     # Otherwise, mint a fresh server-signed session token
     sess = generate_server_session()

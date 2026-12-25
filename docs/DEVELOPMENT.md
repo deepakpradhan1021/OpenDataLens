@@ -120,14 +120,10 @@ npm run dev
 
 OpenDataLens maintains automated test coverage across both Python backend and TypeScript frontend layers.
 
-### 6.1. Backend Pytest Suite (252 Tests)
+### 6.1. Backend Pytest Suite (290 Tests)
 Run from the repository root with `.venv` activated:
 ```bash
-python -m pytest -v
-```
-Expected output:
-```text
-====================== 252 passed in ~58s =======================
+python -m pytest tests/ -q
 ```
 
 To run a specific test domain or the repeatable isolated DR drill:
@@ -145,16 +141,16 @@ python -m pytest tests/test_phase7_5_storage_and_recovery.py tests/test_phase7_5
 python scripts/recovery_drill.py
 ```
 
-### 6.2. Frontend Playwright Suites (62 Core Tests across 7 Suites)
+### 6.2. Frontend Playwright Suites (68 Local Chromium Tests across 8 Suites + 11 Mobile Chrome Tests)
 Run from the `frontend/` directory:
 ```bash
 cd frontend
 
-# Run all 7 Chromium specifications (62 tests)
-npx playwright test --project=chromium
+# Run all 8 local Chromium suites (68 tests)
+npx playwright test tests/onboarding-and-help.spec.ts tests/header-navigation.spec.ts tests/offline-consistency.spec.ts tests/e2e.spec.ts tests/admin-monitoring.spec.ts tests/disaster-recovery.spec.ts tests/phase8-ux.spec.ts tests/phase9-full-journey.spec.ts --project=chromium
 
-# Run Disaster Recovery suite on Mobile Chrome (8 tests)
-npx playwright test tests/disaster-recovery.spec.ts --project=mobile-chrome
+# Run Disaster Recovery & Phase 9 suites on Mobile Chrome (11 tests)
+npx playwright test tests/disaster-recovery.spec.ts tests/phase9-full-journey.spec.ts --project=mobile-chrome
 ```
 
 ### 6.3. Static Code Analysis & Build Verification
@@ -193,7 +189,7 @@ npm run build
 
 1. **Branching:** Create feature branches off `main` (`feature/your-feature-name` or `fix/your-bug-fix`).
 2. **Quality Gates:** Before submitting a Pull Request:
-   - Ensure all 252 Pytest backend tests pass.
+   - Ensure all 290 Pytest backend tests pass.
    - Ensure all Playwright tests pass.
    - Ensure `npm run lint` reports 0 warnings and 0 errors.
    - Ensure `npx tsc --noEmit` and `npm run build` succeed cleanly.

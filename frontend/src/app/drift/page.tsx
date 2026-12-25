@@ -19,9 +19,19 @@ import {
   HelpCircle,
   ShieldAlert,
 } from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+} from "recharts";
 import { api, categorizeApiError } from "@/lib/api";
 import { DriftAnalysisResponse } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { Ring } from "@/components/loading-ui/ring";
 import { ContextTip } from "@/components/context-tip";
 
@@ -31,10 +41,13 @@ export default function DriftPage() {
   const [error, setError] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [uploading, setUploading] = useState(false);
+  const [comparisonMode, setComparisonMode] = useState<"split" | "uploaded">("split");
+  const [uploadedFilename, setUploadedFilename] = useState<string>("");
 
   const loadDrift = useCallback(async (ratio = splitRatio) => {
     setLoading(true);
     setError(null);
+    setComparisonMode("split");
     try {
       const data = await api.getDriftAnalysis(ratio);
       setDriftReport(data);
@@ -65,6 +78,8 @@ export default function DriftPage() {
     try {
       const data = await api.compareTargetCSVDrift(file);
       setDriftReport(data);
+      setComparisonMode("uploaded");
+      setUploadedFilename(file.name);
     } catch (err: any) {
       const cat = categorizeApiError(err);
       if (cat.type === "cold_start") {
@@ -100,13 +115,37 @@ export default function DriftPage() {
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border border-border bg-card text-xs">
+              <span className="text-[11px] font-mono text-muted-foreground">Split:</span>
+              {[
+                { label: "30/70", value: 0.3 },
+                { label: "50/50", value: 0.5 },
+                { label: "70/30", value: 0.7 },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => {
+                    setSplitRatio(opt.value);
+                  }}
+                  className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors ${
+                    comparisonMode === "split" && splitRatio === opt.value
+                      ? "bg-emerald-600 text-white font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <label className="cursor-pointer inline-flex items-center space-x-2 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-colors shadow-sm">
               <Upload className="w-3.5 h-3.5 text-muted-foreground" />
-              <span>{uploading ? "Analyzing..." : "Compare Target CSV"}</span>
+              <span>{uploading ? "Analyzing..." : "Compare Target File"}</span>
               <input
                 type="file"
-                accept=".csv,.txt"
+                accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.jsonl,.pdf,.sql"
                 className="hidden"
                 disabled={uploading}
                 onChange={handleTargetUpload}
@@ -114,7 +153,7 @@ export default function DriftPage() {
             </label>
 
             <button
-              onClick={() => loadDrift()}
+              onClick={() => loadDrift(splitRatio)}
               disabled={loading}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
             >
@@ -123,6 +162,29 @@ export default function DriftPage() {
             </button>
           </div>
         </div>
+
+        {/* Comparison Mode Indicator */}
+        {driftReport && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border border-border bg-muted/30 text-xs">
+            <div className="flex items-center space-x-2">
+              <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-semibold">
+                {comparisonMode === "uploaded"
+                  ? "Uploaded Target Comparison"
+                  : `Split Comparison (${Math.round((driftReport.reference_rows / Math.max(1, driftReport.reference_rows + driftReport.target_rows)) * 100)}% / ${Math.round((driftReport.target_rows / Math.max(1, driftReport.reference_rows + driftReport.target_rows)) * 100)}%)`}
+              </span>
+              <span className="text-muted-foreground">
+                {comparisonMode === "uploaded"
+                  ? `Comparing baseline dataset vs uploaded file '${uploadedFilename}'`
+                  : `Comparing ${driftReport.reference_rows} reference rows vs ${driftReport.target_rows} target rows`}
+              </span>
+            </div>
+            {(driftReport.insufficient_features_count ?? 0) > 0 && (
+              <span className="text-[11px] font-mono text-muted-foreground">
+                {driftReport.insufficient_features_count} insufficient-data feature(s)
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Contextual Guidance */}
         <ContextTip
@@ -140,8 +202,11 @@ export default function DriftPage() {
           <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm flex items-start space-x-3">
             <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
             <div className="flex-1">
-              <div className="font-semibold text-rose-800 dark:text-rose-200">Unable to Run Drift Detection</div>
+              <div className="font-semibold text-rose-800 dark:text-rose-200">Unable to Run Partition Drift Detection</div>
               <div className="text-xs text-rose-700/90 dark:text-rose-300/90 mt-0.5">{error}</div>
+              <p className="text-[11px] text-rose-700/80 dark:text-rose-300/80 mt-1">
+                Tip: You can still compare your workspace dataset against an external target file using <strong>Compare Target File</strong> above.
+              </p>
               <div className="mt-3 flex items-center space-x-3">
                 <Link
                   href="/explorer"
@@ -271,6 +336,104 @@ export default function DriftPage() {
               </div>
             </div>
 
+            {/* Feature Drift PSI Bar Chart */}
+            {driftReport.features.length > 0 && (
+              <div className="rounded-xl border border-border bg-card p-5 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-semibold text-foreground">Population Stability Index (PSI) by Feature</div>
+                  <div className="text-[11px] font-mono text-muted-foreground">0.10 Warning • 0.25 Significant</div>
+                </div>
+                <div
+                  className="h-56 w-full"
+                  role="img"
+                  aria-label="Population Stability Index bar chart across features"
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={driftReport.features.slice(0, 14)} margin={{ top: 10, right: 16, left: 0, bottom: 32 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />
+                      <XAxis dataKey="feature" stroke="#71717A" fontSize={11} angle={-20} textAnchor="end" interval={0} />
+                      <YAxis stroke="#71717A" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "8px", fontSize: "12px", color: "hsl(var(--foreground))" }}
+                        formatter={(val: any) => [Number(val).toFixed(4), "PSI Score"]}
+                      />
+                      <ReferenceLine y={0.1} stroke="#F59E0B" strokeDasharray="4 4" />
+                      <ReferenceLine y={0.25} stroke="#F43F5E" strokeDasharray="4 4" />
+                      <Bar dataKey="psi" radius={[4, 4, 0, 0]}>
+                        {driftReport.features.slice(0, 14).map((feat) => (
+                          <Cell
+                            key={feat.feature}
+                            fill={
+                              feat.status === "drifted"
+                                ? "#F43F5E"
+                                : feat.status === "warning"
+                                ? "#F59E0B"
+                                : "#10B981"
+                            }
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            {/* Schema Changes & Missingness Shifts Details */}
+            {(driftReport.schema_changes.removed_columns.length > 0 ||
+              driftReport.schema_changes.added_columns.length > 0 ||
+              (driftReport.schema_changes.type_mismatches?.length ?? 0) > 0 ||
+              Object.keys(driftReport.missing_value_shifts || {}).length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-xs">
+                  <div className="font-semibold text-foreground">Schema Diff Summary</div>
+                  {driftReport.schema_changes.removed_columns.length > 0 && (
+                    <div className="text-rose-600 dark:text-rose-400">
+                      <strong>Removed Columns:</strong> {driftReport.schema_changes.removed_columns.join(", ")}
+                    </div>
+                  )}
+                  {driftReport.schema_changes.added_columns.length > 0 && (
+                    <div className="text-amber-600 dark:text-amber-400">
+                      <strong>Added Columns:</strong> {driftReport.schema_changes.added_columns.join(", ")}
+                    </div>
+                  )}
+                  {(driftReport.schema_changes.type_mismatches?.length ?? 0) > 0 && (
+                    <div className="space-y-1">
+                      <strong className="text-amber-600 dark:text-amber-400">Type Mismatches:</strong>
+                      {driftReport.schema_changes.type_mismatches!.map((m) => (
+                        <div key={m.column} className="font-mono text-[11px] text-muted-foreground">
+                          {m.column}: {m.reference_dtype} &rarr; {m.target_dtype}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {driftReport.schema_changes.removed_columns.length === 0 &&
+                    driftReport.schema_changes.added_columns.length === 0 &&
+                    (driftReport.schema_changes.type_mismatches?.length ?? 0) === 0 && (
+                      <div className="text-muted-foreground">No schema additions, deletions, or dtype mismatches detected.</div>
+                    )}
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-xs">
+                  <div className="font-semibold text-foreground">Missingness Rate Shifts (Ref vs Target)</div>
+                  {Object.keys(driftReport.missing_value_shifts || {}).length === 0 ? (
+                    <div className="text-muted-foreground">Null rates remain consistent across all common columns.</div>
+                  ) : (
+                    <div className="space-y-1 max-h-36 overflow-y-auto font-mono text-[11px]">
+                      {Object.entries(driftReport.missing_value_shifts).map(([col, s]) => (
+                        <div key={col} className="flex items-center justify-between py-0.5 border-b border-border/40">
+                          <span className="text-foreground">{col}</span>
+                          <span className="text-muted-foreground">
+                            {s.reference_pct}% &rarr; {s.target_pct}% ({s.diff_pct >= 0 ? `+${s.diff_pct}%` : `${s.diff_pct}%`})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Feature Drift Detailed Table */}
             <div className="rounded-xl border border-border bg-card overflow-hidden shadow-sm">
               <div className="p-4 sm:px-6 border-b border-border flex items-center justify-between">
@@ -336,9 +499,6 @@ export default function DriftPage() {
           </div>
         )}
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

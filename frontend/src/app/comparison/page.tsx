@@ -35,14 +35,16 @@ import {
   ScatterChart,
   Scatter,
 } from "recharts";
-import { api } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
+import { workspaceSync } from "@/lib/workspace-sync";
+import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import {
   ModelComparisonResponse,
   ModelDiagnosticsResponse,
   ExplainabilityResponse,
   ExperimentRun,
+  PredictLiveResponse,
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { ContextTip } from "@/components/context-tip";
 
 function formatScoreValue(score: number | null | undefined, metricName?: string, problemType?: string): string {
@@ -76,15 +78,28 @@ export default function ComparisonPage() {
   // Experiments state
   const [experiments, setExperiments] = useState<ExperimentRun[]>([]);
   const [expLoading, setExpLoading] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
 
   // Metric to chart
   const [selectedMetric, setSelectedMetric] = useState<string>("");
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [isOfflineModels, setIsOfflineModels] = useState(false);
+
+  // Sample local XAI & Live Prediction state
+  const [sampleIdx, setSampleIdx] = useState(0);
+  const [sampleExplanation, setSampleExplanation] = useState<any | null>(null);
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const [predictInputs, setPredictInputs] = useState<Record<string, string>>({});
+  const [predictLoading, setPredictLoading] = useState(false);
+  const [predictResult, setPredictResult] = useState<PredictLiveResponse | null>(null);
+  const [predictError, setPredictError] = useState<string | null>(null);
 
   useEffect(() => {
     async function init() {
       try {
         const comp = await api.getModelComparison();
         setComparison(comp);
+        setIsOfflineModels(false);
 
         if (comp.available_models.length > 0) {
           setSelectedModel(comp.champion.name || comp.available_models[0]);
@@ -94,9 +109,47 @@ export default function ComparisonPage() {
             (k) => !["Model", "Training Time (s)", "CV Score (Mean ± Std)"].includes(k)
           );
           if (keys.length > 0) setSelectedMetric(keys[0]);
+
+          workspaceSync.queueAutoSave({
+            model_results: {
+              workspace_id: getWorkspaceId(),
+              problem_type: comp.problem_type,
+              target_col: "target",
+              feature_cols: [],
+              leaderboard: comp.scoreboard.map((row) => ({
+                model_name: String(row.Model || "Model"),
+                metrics: row,
+                fit_time: Number(row["Training Time (s)"] || 0),
+              })),
+              updated_at: new Date().toISOString(),
+            },
+          });
         }
       } catch (e) {
-        console.error("Comparison load error:", e);
+        try {
+          const restored = await loadActiveWorkspace();
+          if (restored.modelResults?.leaderboard?.length) {
+            const lb = restored.modelResults.leaderboard;
+            const rows = lb.map((item) => item.metrics && Object.keys(item.metrics).length ? item.metrics : { Model: item.model_name, "Training Time (s)": item.fit_time });
+            const first = rows[0] || {};
+            const metricKey = Object.keys(first).find((k) => !["Model", "Training Time (s)", "CV Score (Mean ± Std)"].includes(k)) || "Score";
+            setComparison({
+              problem_type: restored.modelResults.problem_type || "classification",
+              champion: {
+                name: String(first.Model || lb[0].model_name || "Champion"),
+                metric: metricKey,
+                score: Number(first[metricKey] || 0),
+              },
+              scoreboard: rows,
+              available_models: rows.map((r) => String(r.Model)),
+            });
+            setSelectedModel(String(first.Model || lb[0].model_name));
+            setSelectedMetric(metricKey);
+            setIsOfflineModels(true);
+          }
+        } catch {
+          console.error("Comparison load error:", e);
+        }
       } finally {
         setLoading(false);
       }
@@ -107,31 +160,69 @@ export default function ComparisonPage() {
   useEffect(() => {
     if (!selectedModel) return;
     setDiagLoading(true);
+    setTabError(null);
     api.getModelDiagnostics(selectedModel)
       .then(setDiagnostics)
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        setTabError(categorizeApiError(err).message || "Failed to load model diagnostics.");
+      })
       .finally(() => setDiagLoading(false));
   }, [selectedModel]);
 
   useEffect(() => {
     if (activeTab === "explainability") {
       setExplainLoading(true);
+      setTabError(null);
       api.getExplainability(selectedModel)
         .then(setExplainData)
-        .catch(console.error)
+        .catch((err) => {
+          console.error(err);
+          setTabError(categorizeApiError(err).message || "Failed to compute feature explainability.");
+        })
         .finally(() => setExplainLoading(false));
     }
     if (activeTab === "experiments") {
       setExpLoading(true);
+      setTabError(null);
       api.getExperiments()
         .then((res) => setExperiments(res.experiments || []))
-        .catch(console.error)
+        .catch((err) => {
+          console.error(err);
+          setTabError(categorizeApiError(err).message || "Failed to load experiment history.");
+        })
         .finally(() => setExpLoading(false));
     }
   }, [activeTab, selectedModel]);
 
-  const handleDownloadModel = (modelName: string) => {
-    window.open(api.downloadModelPipeline(modelName), "_blank");
+  useEffect(() => {
+    if (activeTab !== "explainability") return;
+    setSampleLoading(true);
+    api.explainSample(sampleIdx, selectedModel)
+      .then((res) => {
+        setSampleExplanation(res);
+        if (res?.feature_values) {
+          const initMap: Record<string, string> = {};
+          res.feature_values.forEach((fv: any) => {
+            initMap[fv.feature] = String(fv.value ?? "");
+          });
+          setPredictInputs((prev) => (Object.keys(prev).length === 0 ? initMap : prev));
+        }
+      })
+      .catch((err) => {
+        console.error(err);
+      })
+      .finally(() => setSampleLoading(false));
+  }, [activeTab, selectedModel, sampleIdx]);
+
+  const handleDownloadModel = async (modelName: string) => {
+    try {
+      setDownloadError(null);
+      await api.downloadFileWithAuth(api.downloadModelPipeline(modelName), `${modelName}_pipeline.joblib`);
+    } catch (err: any) {
+      console.error("Failed to download model pipeline:", err);
+      setDownloadError(categorizeApiError(err).message || "Failed to download serialized model pipeline.");
+    }
   };
 
   if (loading) {
@@ -260,9 +351,20 @@ export default function ComparisonPage() {
           </div>
         </div>
 
+        {(downloadError || tabError) && (
+          <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-2">
+            <span>{downloadError || tabError}</span>
+            <button type="button" onClick={() => { setDownloadError(null); setTabError(null); }} className="underline text-[11px] shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Navigation Tabs */}
-        <div className="flex items-center space-x-2 border-b border-border pb-2">
+        <div aria-label="Model comparison sections" className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
           <button
+            type="button"
+            aria-pressed={activeTab === "leaderboard"}
             onClick={() => setActiveTab("leaderboard")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "leaderboard"
@@ -275,6 +377,8 @@ export default function ComparisonPage() {
           </button>
 
           <button
+            type="button"
+            aria-pressed={activeTab === "explainability"}
             onClick={() => setActiveTab("explainability")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "explainability"
@@ -287,6 +391,8 @@ export default function ComparisonPage() {
           </button>
 
           <button
+            type="button"
+            aria-pressed={activeTab === "experiments"}
             onClick={() => setActiveTab("experiments")}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center space-x-2 ${
               activeTab === "experiments"
@@ -380,7 +486,7 @@ export default function ComparisonPage() {
 
             {/* Metric Comparison Bar Chart */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
+              <div className="min-w-0 p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold text-sm text-foreground">Algorithm Benchmark Comparison</h3>
                   <select
@@ -422,7 +528,7 @@ export default function ComparisonPage() {
               </div>
 
               {/* Model Diagnostics Inspector */}
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
+              <div className="min-w-0 p-5 rounded-2xl border border-border bg-card space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="font-semibold text-sm text-foreground">Active Inspector: {selectedModel}</h3>
@@ -620,6 +726,111 @@ export default function ComparisonPage() {
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Local Sample Attribution & Live Predictor */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-4 border-t border-border">
+                    <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-bold text-foreground">Single-Row Perturbation Attribution</div>
+                          <div className="text-[11px] text-muted-foreground">Measures prediction sensitivity when shifting each feature to median/mode baseline</div>
+                        </div>
+                        <div className="flex items-center space-x-1.5 text-xs">
+                          <span className="text-muted-foreground">Row #</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={sampleIdx}
+                            onChange={(e) => setSampleIdx(Math.max(0, Number(e.target.value)))}
+                            className="w-16 bg-card border border-border rounded px-2 py-1 text-xs font-mono text-foreground"
+                          />
+                        </div>
+                      </div>
+                      {sampleLoading ? (
+                        <div className="text-xs text-muted-foreground font-mono">Computing local attributions...</div>
+                      ) : sampleExplanation ? (
+                        <div className="space-y-2 text-xs">
+                          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
+                            <span className="text-muted-foreground">Predicted Output:</span>
+                            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                              {sampleExplanation.predicted_value}
+                            </span>
+                          </div>
+                          <div className="space-y-1 max-h-48 overflow-y-auto">
+                            {(sampleExplanation.feature_values || []).map((fv: any) => (
+                              <div key={fv.feature} className="flex items-center justify-between py-1 px-2 rounded bg-card border border-border/60 font-mono text-[11px]">
+                                <span className="truncate max-w-[140px] text-foreground">{fv.feature} = {fv.value}</span>
+                                <span className={fv.impact_score > 0 ? "text-emerald-600 dark:text-emerald-400" : fv.impact_score < 0 ? "text-rose-500" : "text-muted-foreground"}>
+                                  {fv.impact_score > 0 ? `+${fv.impact_score}` : fv.impact_score ?? 0}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-muted-foreground">Select a trained model to inspect local attributions.</div>
+                      )}
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="text-xs font-bold text-foreground">Live What-If Prediction Scorer</div>
+                          <div className="text-[11px] text-muted-foreground">Test custom feature values through `{selectedModel}` pipeline</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={predictLoading || isOfflineModels || Object.keys(predictInputs).length === 0}
+                          onClick={async () => {
+                            setPredictLoading(true);
+                            setPredictError(null);
+                            try {
+                              const res = await api.predictWithModel([predictInputs], selectedModel);
+                              setPredictResult(res);
+                            } catch (err: any) {
+                              setPredictError(categorizeApiError(err).message || "Prediction failed.");
+                            } finally {
+                              setPredictLoading(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          {predictLoading ? "Scoring..." : "Run Inference"}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                        {Object.entries(predictInputs).slice(0, 8).map(([col, val]) => (
+                          <div key={col} className="space-y-0.5">
+                            <label className="text-[10px] font-mono text-muted-foreground truncate block">{col}</label>
+                            <input
+                              type="text"
+                              value={val}
+                              onChange={(e) => setPredictInputs((prev) => ({ ...prev, [col]: e.target.value }))}
+                              className="w-full bg-card border border-border rounded px-2 py-1 text-xs font-mono text-foreground"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      {predictError && (
+                        <div role="alert" className="text-[11px] text-rose-500 font-mono">{predictError}</div>
+                      )}
+                      {predictResult?.predictions?.[0] && (
+                        <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold text-foreground">Live Prediction:</span>
+                            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                              {predictResult.predictions[0].prediction}
+                            </span>
+                          </div>
+                          {predictResult.predictions[0].probabilities && (
+                            <div className="text-[10px] font-mono text-muted-foreground">
+                              Probabilities: {Object.entries(predictResult.predictions[0].probabilities).map(([k, v]) => `${k}: ${(v * 100).toFixed(1)}%`).join(" · ")}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="text-center py-12 text-muted-foreground text-xs font-mono">
@@ -645,15 +856,21 @@ export default function ComparisonPage() {
                   </p>
                 </div>
 
-                <a
-                  href={api.exportExperimentsUrl()}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      setDownloadError(null);
+                      await api.downloadFileWithAuth(api.exportExperimentsUrl(), "experiments.json");
+                    } catch (err: any) {
+                      setDownloadError(categorizeApiError(err).message || "Failed to export experiment history.");
+                    }
+                  }}
                   className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Export History (JSON)</span>
-                </a>
+                </button>
               </div>
 
               {expLoading ? (
@@ -703,9 +920,6 @@ export default function ComparisonPage() {
           </div>
         )}
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

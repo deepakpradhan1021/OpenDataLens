@@ -5,8 +5,10 @@ multi-sheet Excel dossiers, and packages fitted Scikit-learn pipelines with seri
 """
 
 import io
+import re
 import json
 import html
+import base64
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 import joblib
@@ -22,7 +24,8 @@ from reportlab.platypus import (
     TableStyle,
     KeepTogether,
     HRFlowable,
-    PageBreak
+    PageBreak,
+    Image as RLImage,
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.pdfgen import canvas
@@ -72,6 +75,102 @@ class NumberedCanvas(canvas.Canvas):
         self.drawRightString(576, 24, page_str)
         self.drawString(36, 24, f"{APP_NAME} v{APP_VERSION} • Confidential Analytics & Audit Dossier")
         self.restoreState()
+
+
+def _sanitize_excel_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula injection prefixes on string cells while leaving numeric types intact."""
+    if isinstance(val, str) and val:
+        stripped = val.lstrip(" \t\r\n")
+        if val[0] in ("=", "+", "-", "@", "\t", "\r", "\n") or (stripped and stripped[0] in ("=", "+", "-", "@")):
+            return f"'{val}"
+    return val
+
+
+def _sanitize_excel_df(df_in: pd.DataFrame) -> pd.DataFrame:
+    df_out = df_in.copy()
+    df_out.columns = [_sanitize_excel_cell(str(c)) for c in df_out.columns]
+    for col in df_out.columns:
+        s = df_out[col]
+        if s.dtype == object or pd.api.types.is_string_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype):
+            df_out[col] = s.astype(object).map(_sanitize_excel_cell)
+    return df_out
+
+
+def _build_report_chart_png(
+    quality_summary: Optional[Dict[str, Any]] = None,
+    model_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
+    problem_type: str = "classification",
+) -> Optional[bytes]:
+    """Render an executive visual summary chart (model leaderboard or column missingness) as PNG bytes."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception:
+        return None
+
+    fig = None
+    try:
+        if model_evaluations and len(model_evaluations) > 0:
+            metric_key = "f1_macro" if problem_type == "classification" else "r2"
+            metric_label = "Macro F1 Score" if problem_type == "classification" else "R² Score"
+            names, scores = [], []
+            for k, ev in list(model_evaluations.items())[:8]:
+                m = ev.get("metrics", {})
+                val = m.get(metric_key)
+                if isinstance(val, (int, float)):
+                    names.append(str(ev.get("model_name", k))[:22])
+                    scores.append(float(val))
+            if names:
+                fig, ax = plt.subplots(figsize=(7.2, 2.8), dpi=130)
+                bars = ax.barh(names[::-1], scores[::-1], color="#10B981", height=0.55)
+                ax.set_xlabel(metric_label, fontsize=9, color="#334155")
+                ax.set_title(f"Model Benchmark Comparison ({metric_label})", fontsize=10, fontweight="bold", color="#064E3B")
+                ax.grid(axis="x", linestyle="--", alpha=0.35)
+                ax.spines["top"].set_visible(False)
+                ax.spines["right"].set_visible(False)
+                for bar in bars:
+                    w = bar.get_width()
+                    ax.text(w, bar.get_y() + bar.get_height() / 2, f" {w:.3f}", va="center", fontsize=8, color="#0F172A")
+                fig.tight_layout()
+                buf = io.BytesIO()
+                fig.savefig(buf, format="png")
+                return buf.getvalue()
+
+        if quality_summary and quality_summary.get("missing_values", {}).get("column_summary"):
+            col_sum = quality_summary["missing_values"]["column_summary"]
+            ranked = sorted(
+                [(c, v.get("present_count", 0), v.get("missing_count", 0)) for c, v in col_sum.items()],
+                key=lambda x: x[2],
+                reverse=True,
+            )[:8]
+            if ranked:
+                cols = [r[0][:20] for r in ranked][::-1]
+                missing_pcts = [
+                    round((r[2] / max(r[1] + r[2], 1)) * 100.0, 1) for r in ranked
+                ][::-1]
+                fig, ax = plt.subplots(figsize=(7.2, 2.6), dpi=130)
+                ax.barh(cols, missing_pcts, color="#F59E0B", height=0.55)
+                ax.set_xlabel("Missing Values (%)", fontsize=9, color="#334155")
+                ax.set_title("Column Missingness Profile (Top Features)", fontsize=10, fontweight="bold", color="#064E3B")
+                ax.set_xlim(0, max(10.0, max(missing_pcts) * 1.15))
+                ax.grid(axis="x", linestyle="--", alpha=0.35)
+                ax.spines["top"].set_visible(False)
+                ax.spines["right"].set_visible(False)
+                fig.tight_layout()
+                buf = io.BytesIO()
+                fig.savefig(buf, format="png")
+                return buf.getvalue()
+    except Exception:
+        return None
+    finally:
+        if fig is not None:
+            try:
+                import matplotlib.pyplot as plt
+                plt.close(fig)
+            except Exception:
+                pass
+    return None
 
 
 def generate_pdf_report(
@@ -201,14 +300,14 @@ def generate_pdf_report(
         comp_score = q_overview.get("completeness_score", 100.0)
         health_score = q_overview.get("health_score", 100.0)
         dup_rows = q_overview.get("duplicate_rows", 0)
-        champ_name = html.escape(str((best_model_info or {}).get("name", "N/A" if not model_evaluations else "Evaluating...")))
+        champ_name = html.escape(str((best_model_info or {}).get("name", "N/A" if not model_evaluations else "Evaluating..."))[:16])
 
         kpi_table_data = [
             [
                 Paragraph(f"{total_rows} × {total_cols}", kpi_num_style),
                 Paragraph(f"{comp_score:.1f}%", kpi_num_style),
                 Paragraph(f"{health_score:.1f}%", kpi_num_style),
-                Paragraph(f"{champ_name[:16]}", kpi_num_style)
+                Paragraph(champ_name, kpi_num_style)
             ],
             [
                 Paragraph("DATASET DIMENSIONS", kpi_lbl_style),
@@ -264,14 +363,14 @@ def generate_pdf_report(
         ]
         for idx, step in enumerate(clean_history[:10], start=1):
             act = html.escape(str(step.get("action", "Transformation")))
-            col = html.escape(str(step.get("column", step.get("columns", "All"))))
-            params = html.escape(str(step.get("params", {})) if step.get("params") else "Default")
+            col = html.escape(str(step.get("column", step.get("columns", "All")))[:30])
+            params = html.escape((str(step.get("params", {})) if step.get("params") else "Default")[:35])
             tstamp = html.escape(str(step.get("timestamp", ""))[:19])
             clean_rows.append([
                 Paragraph(str(idx), td_style),
                 Paragraph(act, td_style),
-                Paragraph(col[:30], td_style),
-                Paragraph(params[:35], td_style),
+                Paragraph(col, td_style),
+                Paragraph(params, td_style),
                 Paragraph(tstamp, td_style)
             ])
         c_table = Table(clean_rows, colWidths=[25, 120, 140, 155, 100])
@@ -303,8 +402,9 @@ def generate_pdf_report(
                     ]
                 ]
                 for k, ev in model_evaluations.items():
-                    m_name = html.escape(str(ev.get("model_name", k)))
-                    is_champ = (m_name == best_name)
+                    raw_m_name = str(ev.get("model_name", k))
+                    m_name = html.escape(raw_m_name)
+                    is_champ = (raw_m_name == best_name)
                     badge = " ★ [CHAMPION]" if is_champ else ""
                     m = ev.get("metrics", {})
                     t = ev.get("fit_time", 0.0)
@@ -329,8 +429,9 @@ def generate_pdf_report(
                     ]
                 ]
                 for k, ev in model_evaluations.items():
-                    m_name = html.escape(str(ev.get("model_name", k)))
-                    is_champ = (m_name == best_name)
+                    raw_m_name = str(ev.get("model_name", k))
+                    m_name = html.escape(raw_m_name)
+                    is_champ = (raw_m_name == best_name)
                     badge = " ★ [CHAMPION]" if is_champ else ""
                     m = ev.get("metrics", {})
                     t = ev.get("fit_time", 0.0)
@@ -421,6 +522,21 @@ def generate_pdf_report(
         ]))
         story.append(s_table)
         story.append(Spacer(1, 10))
+
+    # VISUAL CHART SUMMARY & METHODOLOGY NOTES (PDF)
+    chart_png = _build_report_chart_png(quality_summary=quality_summary, model_evaluations=model_evaluations, problem_type=problem_type)
+    if chart_png:
+        story.append(Paragraph("6. Visual Benchmark & Profile Summary", h2_style))
+        story.append(RLImage(io.BytesIO(chart_png), width=480, height=185))
+        story.append(Spacer(1, 8))
+
+    story.append(Paragraph("7. Analytical Methodology & Limitations", h2_style))
+    story.append(Paragraph(
+        "All metrics reflect computations performed inside isolated scikit-learn CV pipelines or deterministic Pandas/SciPy calculations. "
+        "Statistical correlations measure association only and do not establish causal inference. Dataset size, class imbalance, and missingness patterns may affect generalization on unseen production cohorts.",
+        td_style,
+    ))
+    story.append(Spacer(1, 8))
 
     doc.build(story, canvasmaker=NumberedCanvas)
     buffer.seek(0)
@@ -568,6 +684,27 @@ def generate_html_report(
             </div>
             """
 
+    chart_png = _build_report_chart_png(quality_summary=quality_summary, model_evaluations=model_evaluations, problem_type=problem_type)
+    chart_html = ""
+    if chart_png:
+        b64 = base64.b64encode(chart_png).decode("ascii")
+        chart_html = f"""
+        <div class="section-card">
+            <h2>Visual Summary Chart</h2>
+            <img src="data:image/png;base64,{b64}" alt="Analytics Visual Summary" style="max-width:100%; height:auto; border-radius:8px; border:1px solid var(--border);" />
+        </div>
+        """
+
+    methodology_html = """
+        <div class="section-card">
+            <h2>Methodology, Interpretation &amp; Limitations</h2>
+            <p style="color: var(--text-muted); font-size: 13px;">
+                Metrics reported above derive strictly from deterministic profiling and cross-validated pipelines executed in this session.
+                Correlations and group differences represent empirical associations rather than causal proof. Ensure held-out evaluation and domain validation before production decision-making.
+            </p>
+        </div>
+    """
+
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -714,6 +851,8 @@ def generate_html_report(
 
         {cleaning_html}
         {ml_html}
+        {chart_html}
+        {methodology_html}
 
         <div class="footer">
             Generated autonomously by {APP_NAME} v{APP_VERSION} &bull; Portfolio Machine Learning Platform
@@ -850,20 +989,20 @@ def generate_excel_workbook(
             {"Property": "Export Timestamp", "Value": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
             {"Property": "Platform", "Value": f"{APP_NAME} v{APP_VERSION}"},
         ]
-        pd.DataFrame(overview_data).to_excel(writer, sheet_name="Overview", index=False)
+        _sanitize_excel_df(pd.DataFrame(overview_data)).to_excel(writer, sheet_name="Overview", index=False)
 
         # Sheet 2: Column Dictionary
         if df is not None:
             col_summary = []
             for col in df.columns:
                 col_summary.append({
-                    "Column": col,
+                    "Column": _sanitize_excel_cell(str(col)),
                     "Type": str(df[col].dtype),
                     "Missing Count": int(df[col].isna().sum()),
                     "Missing %": round(float(df[col].isna().mean() * 100), 2),
                     "Unique Values": int(df[col].nunique())
                 })
-            pd.DataFrame(col_summary).to_excel(writer, sheet_name="Column Dictionary", index=False)
+            _sanitize_excel_df(pd.DataFrame(col_summary)).to_excel(writer, sheet_name="Column Dictionary", index=False)
 
         # Sheet 3: Quality Audit
         if quality_summary:
@@ -875,7 +1014,7 @@ def generate_excel_workbook(
                 {"Metric": "Missing Cells", "Value": q_overview.get("missing_cells", 0)},
                 {"Metric": "Constant Columns", "Value": q_overview.get("constant_columns", 0)},
             ]
-            pd.DataFrame(quality_rows).to_excel(writer, sheet_name="Quality Audit", index=False)
+            _sanitize_excel_df(pd.DataFrame(quality_rows)).to_excel(writer, sheet_name="Quality Audit", index=False)
 
         # Sheet 4: Cleaning Lineage
         if clean_history and len(clean_history) > 0:
@@ -883,12 +1022,12 @@ def generate_excel_workbook(
             for idx, c in enumerate(clean_history, 1):
                 c_rows.append({
                     "Step": idx,
-                    "Action": str(c.get("action", "")),
-                    "Target Column(s)": str(c.get("column", c.get("columns", "All"))),
-                    "Parameters": str(c.get("params", {})),
-                    "Timestamp": str(c.get("timestamp", ""))
+                    "Action": _sanitize_excel_cell(str(c.get("action", ""))),
+                    "Target Column(s)": _sanitize_excel_cell(str(c.get("column", c.get("columns", "All")))),
+                    "Parameters": _sanitize_excel_cell(str(c.get("params", {}))),
+                    "Timestamp": _sanitize_excel_cell(str(c.get("timestamp", "")))
                 })
-            pd.DataFrame(c_rows).to_excel(writer, sheet_name="Cleaning Lineage", index=False)
+            _sanitize_excel_df(pd.DataFrame(c_rows)).to_excel(writer, sheet_name="Cleaning Lineage", index=False)
 
         # Sheet 5: Model Leaderboard
         if model_evaluations:
@@ -898,7 +1037,7 @@ def generate_excel_workbook(
                 m_name = ev.get("model_name", k)
                 metrics = ev.get("metrics", {})
                 row = {
-                    "Model": m_name,
+                    "Model": _sanitize_excel_cell(str(m_name)),
                     "Champion": "★ Champion" if m_name == best_name else "",
                     "Fit Time (s)": round(ev.get("fit_time", 0.0), 3)
                 }
@@ -906,11 +1045,11 @@ def generate_excel_workbook(
                     if isinstance(m_v, (int, float)):
                         row[m_k] = round(m_v, 4)
                 leaderboard_rows.append(row)
-            pd.DataFrame(leaderboard_rows).to_excel(writer, sheet_name="Model Leaderboard", index=False)
+            _sanitize_excel_df(pd.DataFrame(leaderboard_rows)).to_excel(writer, sheet_name="Model Leaderboard", index=False)
 
         # Sheet 6: Data Sample
         if df is not None:
-            df.head(100).to_excel(writer, sheet_name="Data Sample (Top 100)", index=False)
+            _sanitize_excel_df(df.head(100)).to_excel(writer, sheet_name="Data Sample (Top 100)", index=False)
 
     buffer.seek(0)
     return buffer.getvalue()
@@ -921,6 +1060,8 @@ def generate_project_state_json(session: Dict[str, Any]) -> str:
     Generate an exportable JSON dossier capturing complete project session state.
     """
     comp_df = session.get("comparison_df")
+    raw_ml_meta = session.get("ml_meta", {}) or {}
+    safe_ml_meta = {k: v for k, v in raw_ml_meta.items() if k not in ("X_train", "X_test", "y_test")}
     state = {
         "platform": APP_NAME,
         "version": APP_VERSION,
@@ -928,7 +1069,7 @@ def generate_project_state_json(session: Dict[str, Any]) -> str:
         "metadata": session.get("metadata", {}),
         "quality_analysis": session.get("quality_analysis", {}),
         "clean_history": session.get("clean_history", []),
-        "ml_meta": session.get("ml_meta", {}),
+        "ml_meta": safe_ml_meta,
         "model_evaluations": session.get("model_evaluations", {}),
         "comparison_table": comp_df.to_dict(orient="records") if comp_df is not None else [],
         "clean_history_count": len(session.get("clean_history", []))

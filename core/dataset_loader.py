@@ -28,6 +28,38 @@ from core.config import (
 
 logger = logging.getLogger(__name__)
 
+MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB upload guardrail
+ALLOWED_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".jsonl", ".pdf", ".sql")
+
+
+def _deduplicate_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean column names, assign fallbacks for blank headers, and suffix duplicates uniquely."""
+    seen: Dict[str, int] = {}
+    clean_cols: List[str] = []
+    for idx, col in enumerate(df.columns):
+        base = str(col).strip() or f"col_{idx + 1}"
+        if base in seen:
+            seen[base] += 1
+            clean_cols.append(f"{base}_{seen[base]}")
+        else:
+            seen[base] = 0
+            clean_cols.append(base)
+    df.columns = clean_cols
+    return df
+
+
+def _flatten_unhashable_cells(df: pd.DataFrame) -> pd.DataFrame:
+    """Serialize list/dict cell values to JSON text so pandas nunique/duplicated never crash."""
+    import json
+    for col in df.columns:
+        if df[col].dtype == object:
+            has_nested = df[col].map(lambda v: isinstance(v, (list, dict, tuple, set))).any()
+            if has_nested:
+                df[col] = df[col].map(
+                    lambda v: json.dumps(v, default=str) if isinstance(v, (list, dict, tuple, set)) else v
+                )
+    return df
+
 
 def get_sample_datasets_list() -> List[Dict[str, Any]]:
     """Return the list of pre-configured curated benchmark datasets."""
@@ -186,8 +218,8 @@ def load_csv_dataset(
     if df.empty:
         raise ValueError("Parsed dataset has 0 rows.")
 
-    # Clean whitespace in column names
-    df.columns = [str(col).strip() for col in df.columns]
+    # Clean whitespace and deduplicate column names safely
+    df = _deduplicate_columns(df)
 
     metadata = {
         "id": filename.replace(".csv", "").lower(),
@@ -278,30 +310,44 @@ def load_hf_dataset_via_api(
     except Exception:
         pass
 
-    # 2. Fetch rows
-    rows_url = f"{HF_DATASET_VIEWER_BASE_URL}/rows?dataset={requests.utils.quote(dataset_name)}&config={config}&split={chosen_split}&offset=0&length={min(max_rows, 100)}"
-    resp = requests.get(rows_url, timeout=10)
-
-    if resp.status_code != 200:
-        # Try /first-rows endpoint
-        first_rows_url = f"{HF_DATASET_VIEWER_BASE_URL}/first-rows?dataset={requests.utils.quote(dataset_name)}&config={config}&split={chosen_split}"
-        resp = requests.get(first_rows_url, timeout=8)
-
-    if resp.status_code != 200:
-        raise ValueError(
-            f"Hugging Face Dataset Viewer returned error status {resp.status_code}. "
-            f"The dataset '{dataset_name}' may be gated, large-scale, or lacks a viewer configuration. "
-            f"Details: {resp.text[:200]}"
+    # 2. Fetch paginated rows (HF Dataset Viewer caps each page at 100 rows)
+    extracted_records: List[Dict[str, Any]] = []
+    target_rows = max(1, min(int(max_rows or 2000), 2000))
+    offset = 0
+    while len(extracted_records) < target_rows:
+        page_size = min(100, target_rows - len(extracted_records))
+        rows_url = (
+            f"{HF_DATASET_VIEWER_BASE_URL}/rows?dataset={requests.utils.quote(dataset_name)}"
+            f"&config={config}&split={chosen_split}&offset={offset}&length={page_size}"
         )
+        resp = requests.get(rows_url, timeout=10)
 
-    json_data = resp.json()
-    rows = json_data.get("rows", [])
-    if not rows:
+        if resp.status_code != 200 and offset == 0:
+            first_rows_url = f"{HF_DATASET_VIEWER_BASE_URL}/first-rows?dataset={requests.utils.quote(dataset_name)}&config={config}&split={chosen_split}"
+            resp = requests.get(first_rows_url, timeout=8)
+
+        if resp.status_code != 200:
+            if offset > 0 and extracted_records:
+                break
+            raise ValueError(
+                f"Hugging Face Dataset Viewer returned error status {resp.status_code}. "
+                f"The dataset '{dataset_name}' may be gated, large-scale, or lacks a viewer configuration. "
+                f"Details: {resp.text[:200]}"
+            )
+
+        json_data = resp.json()
+        batch = json_data.get("rows", [])
+        if not batch:
+            break
+        extracted_records.extend([r.get("row", r) for r in batch])
+        offset += len(batch)
+        if len(batch) < page_size:
+            break
+
+    if not extracted_records:
         raise ValueError(f"No records returned for Hugging Face dataset '{dataset_name}'.")
 
-    # Extract row dictionaries
-    extracted_records = [r.get("row", r) for r in rows]
-    df = pd.DataFrame(extracted_records)
+    df = pd.DataFrame(extracted_records[:target_rows])
 
     metadata = {
         "id": dataset_name,
@@ -319,12 +365,13 @@ def load_hf_dataset_via_api(
 def load_excel_dataset(
     file_or_path,
     filename: str = "upload.xlsx",
-    max_rows: Optional[int] = None
+    max_rows: Optional[int] = None,
+    sheet_name: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
     Safely load an Excel workbook (.xlsx / .xls) into a pandas DataFrame.
-    Prevents macro/VBA execution using openpyxl data_only mode.
-    Automatically detects the first non-empty worksheet and handles headers.
+    Prevents macro/VBA execution using openpyxl data_only mode for .xlsx and
+    selects requested worksheet or first non-empty worksheet.
     """
     if isinstance(file_or_path, bytes):
         content = file_or_path
@@ -340,34 +387,51 @@ def load_excel_dataset(
         raise ValueError("The provided Excel file is completely empty.")
 
     bio = io.BytesIO(content)
+    is_legacy_xls = filename.lower().strip().endswith(".xls") and not filename.lower().strip().endswith(".xlsx")
+    engine = "xlrd" if is_legacy_xls else "openpyxl"
 
     try:
-        excel_file = pd.ExcelFile(bio, engine="openpyxl")
+        try:
+            excel_file = pd.ExcelFile(bio, engine=engine)
+        except ImportError as imp_err:
+            if is_legacy_xls:
+                raise ValueError(
+                    f"Legacy BIFF '.xls' format ('{filename}') requires the optional 'xlrd' parser which is not installed. "
+                    "Please save/export as modern '.xlsx' or '.csv' and re-upload."
+                ) from imp_err
+            raise
         sheet_names = excel_file.sheet_names
         if not sheet_names:
             raise ValueError("Excel file contains no worksheets.")
 
         chosen_sheet = None
         df = pd.DataFrame()
-        # Scan for first non-empty sheet
-        for sheet in sheet_names:
-            sample_df = pd.read_excel(excel_file, sheet_name=sheet, nrows=5)
-            if not sample_df.empty and sample_df.shape[1] > 0:
-                chosen_sheet = sheet
-                df = pd.read_excel(excel_file, sheet_name=sheet, nrows=max_rows)
-                break
+        if sheet_name:
+            if sheet_name not in sheet_names:
+                raise ValueError(f"Worksheet '{sheet_name}' not found. Available sheets: {', '.join(sheet_names)}")
+            chosen_sheet = sheet_name
+            df = pd.read_excel(excel_file, sheet_name=chosen_sheet, nrows=max_rows)
+        else:
+            for sheet in sheet_names:
+                sample_df = pd.read_excel(excel_file, sheet_name=sheet, nrows=5)
+                if not sample_df.empty and sample_df.shape[1] > 0:
+                    chosen_sheet = sheet
+                    df = pd.read_excel(excel_file, sheet_name=sheet, nrows=max_rows)
+                    break
 
         if chosen_sheet is None:
             chosen_sheet = sheet_names[0]
             df = pd.read_excel(excel_file, sheet_name=chosen_sheet, nrows=max_rows)
 
+    except ValueError:
+        raise
     except Exception as e:
         raise ValueError(f"Failed to parse Excel file '{filename}': {str(e)}")
 
     if df.empty:
         raise ValueError(f"Excel file '{filename}' contains 0 records or all sheets are empty.")
 
-    df.columns = [str(col).strip() for col in df.columns]
+    df = _deduplicate_columns(df)
     df = df.dropna(how="all").dropna(axis=1, how="all")
     if df.empty:
         raise ValueError(f"Excel file '{filename}' contains only empty/blank cells.")
@@ -480,7 +544,8 @@ def load_json_dataset(
     if df is None or df.empty:
         raise ValueError("Parsed JSON produced an empty dataset with 0 rows.")
 
-    df.columns = [str(col).strip() for col in df.columns]
+    df = _deduplicate_columns(df)
+    df = _flatten_unhashable_cells(df)
     metadata = {
         "id": filename.rsplit(".", 1)[0].lower(),
         "name": filename,
@@ -555,6 +620,9 @@ def load_pdf_dataset(
         if len(parts) >= 2:
             if header is None:
                 header = parts
+            elif parts == header:
+                # Skip repeated page header lines across multi-page PDF tables
+                continue
             elif len(parts) == len(header):
                 table_rows.append(parts)
             elif abs(len(parts) - len(header)) <= 1:
@@ -586,11 +654,14 @@ def load_pdf_dataset(
             cols.append(c_str)
     df.columns = cols
 
+    formatted_num_re = re.compile(r"^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
     for col in df.columns:
-        try:
-            df[col] = pd.to_numeric(df[col])
-        except (ValueError, TypeError):
-            pass
+        cleaned_col = df[col].astype(str).str.strip().apply(
+            lambda v: v.replace(",", "") if formatted_num_re.match(v) else v
+        )
+        converted = pd.to_numeric(cleaned_col, errors="coerce")
+        if len(df) > 0 and converted.notna().sum() / len(df) >= 0.8 and cleaned_col.ne("").sum() > 0:
+            df[col] = converted
 
     metadata = {
         "id": filename.rsplit(".", 1)[0].lower(),
@@ -647,11 +718,162 @@ def load_sql_dataset(
                 f"Destructive, administrative, or remote execution statements are strictly forbidden."
             )
 
-    insert_pattern = re.compile(
-        r"INSERT\s+INTO\s+[`\"']?(\w+)[`\"']?\s*(?:\(([^)]+)\))?\s+VALUES\s*([\s\S]+?)(?:;|$)",
-        re.IGNORECASE
+    # Extract optional CREATE TABLE column definitions so positional INSERT INTO inherits column names
+    def _split_top_level_commas(text: str) -> List[str]:
+        parts: List[str] = []
+        buf: List[str] = []
+        depth = 0
+        in_quote: Optional[str] = None
+        for ch in text:
+            if in_quote:
+                buf.append(ch)
+                if ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                    buf.append(ch)
+                elif ch == "(":
+                    depth += 1
+                    buf.append(ch)
+                elif ch == ")":
+                    depth = max(0, depth - 1)
+                    buf.append(ch)
+                elif ch == "," and depth == 0:
+                    parts.append("".join(buf).strip())
+                    buf = []
+                else:
+                    buf.append(ch)
+        if buf:
+            parts.append("".join(buf).strip())
+        return [p for p in parts if p]
+
+    create_table_cols: Dict[str, List[str]] = {}
+    create_pattern = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"']?(\w+)[`\"']?\s*\(([\s\S]+?)\);", re.IGNORECASE)
+    for tbl_match in create_pattern.finditer(raw_text):
+        t_name = tbl_match.group(1)
+        cols_def = tbl_match.group(2)
+        col_names = []
+        for entry in _split_top_level_commas(cols_def):
+            if not entry.upper().startswith(("PRIMARY", "KEY", "CONSTRAINT", "FOREIGN", "UNIQUE", "INDEX", "CHECK")):
+                parts = entry.split()
+                if parts:
+                    col_names.append(parts[0].strip("`\"'"))
+        if col_names:
+            create_table_cols[t_name] = col_names
+
+    def _extract_sql_tuples(values_str: str) -> List[str]:
+        tuples: List[str] = []
+        in_quote: Optional[str] = None
+        depth = 0
+        start_idx = -1
+        i = 0
+        n = len(values_str)
+        while i < n:
+            ch = values_str[i]
+            if in_quote:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    if i + 1 < n and values_str[i + 1] == in_quote:
+                        i += 2
+                        continue
+                    in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                elif ch == "(":
+                    if depth == 0:
+                        start_idx = i + 1
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0 and start_idx != -1:
+                        tuples.append(values_str[start_idx:i])
+                        start_idx = -1
+            i += 1
+        return tuples
+
+    def _split_sql_fields(tup_str: str) -> List[Tuple[str, bool]]:
+        fields: List[Tuple[str, bool]] = []
+        buf: List[str] = []
+        in_quote: Optional[str] = None
+        was_quoted = False
+        i = 0
+        n = len(tup_str)
+        while i < n:
+            ch = tup_str[i]
+            if in_quote:
+                if ch == "\\" and i + 1 < n:
+                    buf.append(tup_str[i + 1])
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    if i + 1 < n and tup_str[i + 1] == in_quote:
+                        buf.append(ch)
+                        i += 2
+                        continue
+                    in_quote = None
+                else:
+                    buf.append(ch)
+            else:
+                if ch in ("'", '"') and not "".join(buf).strip():
+                    in_quote = ch
+                    was_quoted = True
+                    buf = []
+                elif ch == ",":
+                    fields.append(("".join(buf).strip(), was_quoted))
+                    buf = []
+                    was_quoted = False
+                else:
+                    buf.append(ch)
+            i += 1
+        if buf or was_quoted or fields:
+            fields.append(("".join(buf).strip(), was_quoted))
+        return fields
+
+    def _split_sql_statements(sql_text: str) -> List[str]:
+        stmts: List[str] = []
+        buf: List[str] = []
+        in_quote: Optional[str] = None
+        i = 0
+        while i < len(sql_text):
+            ch = sql_text[i]
+            if in_quote:
+                buf.append(ch)
+                if ch == in_quote:
+                    if i + 1 < len(sql_text) and sql_text[i + 1] == in_quote:
+                        buf.append(sql_text[i + 1])
+                        i += 1
+                    else:
+                        in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                    buf.append(ch)
+                elif ch == ";":
+                    stmt = "".join(buf).strip()
+                    if stmt:
+                        stmts.append(stmt)
+                    buf = []
+                else:
+                    buf.append(ch)
+            i += 1
+        tail = "".join(buf).strip()
+        if tail:
+            stmts.append(tail)
+        return stmts
+
+    insert_stmt_re = re.compile(
+        r"INSERT\s+INTO\s+[`\"']?(\w+)[`\"']?\s*(?:\(([^)]+)\))?\s+VALUES\s*([\s\S]+)$",
+        re.IGNORECASE,
     )
-    matches = insert_pattern.findall(raw_text)
+    matches = []
+    for stmt in _split_sql_statements(raw_text):
+        m = insert_stmt_re.search(stmt)
+        if m:
+            matches.append((m.group(1), m.group(2) or "", m.group(3)))
 
     records = []
     columns = None
@@ -662,23 +884,24 @@ def load_sql_dataset(
             table_name = tbl
         if cols_str and columns is None:
             columns = [c.strip().strip("`\"' ") for c in cols_str.split(",") if c.strip()]
+        elif columns is None and tbl in create_table_cols:
+            columns = list(create_table_cols[tbl])
 
-        tuple_pattern = re.compile(r"\(([^)]+)\)")
-        for tup in tuple_pattern.findall(values_block):
+        for tup in _extract_sql_tuples(values_block):
             vals = []
-            for item in csv.reader([tup], quotechar="'", skipinitialspace=True):
-                for val in item:
-                    v = val.strip().strip("'\"")
-                    if v.upper() == "NULL":
-                        vals.append(None)
-                    else:
-                        try:
-                            if "." in v:
-                                vals.append(float(v))
-                            else:
-                                vals.append(int(v))
-                        except ValueError:
-                            vals.append(v)
+            for v, was_quoted in _split_sql_fields(tup):
+                if not was_quoted and v.upper() == "NULL":
+                    vals.append(None)
+                elif was_quoted:
+                    vals.append(v)
+                else:
+                    try:
+                        if "." in v:
+                            vals.append(float(v))
+                        else:
+                            vals.append(int(v))
+                    except ValueError:
+                        vals.append(v)
             if vals:
                 records.append(vals)
 
@@ -689,29 +912,19 @@ def load_sql_dataset(
                 "OpenDataLens does not connect to live databases. Please upload a SQL dump containing CREATE TABLE and INSERT INTO statements, or export query results as CSV."
             )
 
-        create_pattern = re.compile(r"CREATE\s+TABLE\s+[`\"']?(\w+)[`\"']?\s*\(([\s\S]+?)\);", re.IGNORECASE)
-        create_match = create_pattern.search(raw_text)
-        if create_match:
-            cols_def = create_match.group(2)
-            col_names = []
-            for line in cols_def.splitlines():
-                line = line.strip().rstrip(",")
-                if line and not line.upper().startswith(("PRIMARY", "KEY", "CONSTRAINT", "FOREIGN", "UNIQUE")):
-                    parts = line.split()
-                    if parts:
-                        col_names.append(parts[0].strip("`\"'"))
-            if col_names:
-                df = pd.DataFrame(columns=col_names)
-                metadata = {
-                    "id": filename.rsplit(".", 1)[0].lower(),
-                    "name": filename,
-                    "filename": filename,
-                    "rows": 0,
-                    "cols": len(col_names),
-                    "table_name": create_match.group(1),
-                    "source": "sql"
-                }
-                return df, metadata
+        if create_table_cols:
+            first_tbl, col_names = next(iter(create_table_cols.items()))
+            df = pd.DataFrame(columns=col_names)
+            metadata = {
+                "id": filename.rsplit(".", 1)[0].lower(),
+                "name": filename,
+                "filename": filename,
+                "rows": 0,
+                "cols": len(col_names),
+                "table_name": first_tbl,
+                "source": "sql"
+            }
+            return df, metadata
         raise ValueError(
             "Could not parse SQL table or INSERT records. "
             "Ensure the file contains standard SQL DDL (CREATE TABLE) and DML (INSERT INTO) statements with literal values."
@@ -725,6 +938,7 @@ def load_sql_dataset(
         columns = columns[:len(records[0])]
 
     df = pd.DataFrame(records[:max_rows] if max_rows else records, columns=columns)
+    df = _deduplicate_columns(df)
     metadata = {
         "id": filename.rsplit(".", 1)[0].lower(),
         "name": filename,
@@ -740,7 +954,8 @@ def load_sql_dataset(
 def load_uploaded_file(
     file_or_path,
     filename: str,
-    max_rows: Optional[int] = None
+    max_rows: Optional[int] = None,
+    sheet_name: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
     Unified ingestion router that inspects file extension and safely parses
@@ -753,7 +968,7 @@ def load_uploaded_file(
     if fn.endswith((".csv", ".tsv", ".txt")):
         return load_csv_dataset(file_or_path, filename=filename, max_rows=max_rows)
     elif fn.endswith((".xlsx", ".xls")):
-        return load_excel_dataset(file_or_path, filename=filename, max_rows=max_rows)
+        return load_excel_dataset(file_or_path, filename=filename, max_rows=max_rows, sheet_name=sheet_name)
     elif fn.endswith((".json", ".jsonl")):
         return load_json_dataset(file_or_path, filename=filename, max_rows=max_rows)
     elif fn.endswith(".pdf"):

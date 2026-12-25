@@ -6,6 +6,7 @@ Credentials remain exclusively on backend; user keys are held only in-memory per
 
 import os
 import logging
+import threading
 from typing import Dict, Any, Optional, List
 import httpx
 
@@ -155,17 +156,42 @@ class AIProviderManager:
     """
     Manages provider configuration, BYOK resolution, and tiered fallbacks.
     Tier 1: User BYOK or Configured Primary Provider (e.g. OpenAI)
-    Tier 2: Alternative Configured Provider (e.g. Groq / Gemini)
+    Tier 2: Alternative Configured Provider (e.g. Groq / OpenRouter / Gemini)
     Tier 3: Local Deterministic Engine (Zero cost, pandas/scipy facts)
     """
     def __init__(self):
+        self._env_snapshot: tuple[str, str, str, str] = ("", "", "", "")
+        self.providers: Dict[str, AIProvider] = {}
+        self._thread_state = threading.local()
         self._load_environment_providers()
 
+    @property
+    def last_byok_error(self) -> Optional[str]:
+        return getattr(self._thread_state, "last_byok_error", None)
+
+    @last_byok_error.setter
+    def last_byok_error(self, value: Optional[str]) -> None:
+        self._thread_state.last_byok_error = value
+
+    def _current_env_tuple(self) -> tuple[str, str, str, str]:
+        return (
+            os.getenv("OPENAI_API_KEY", ""),
+            os.getenv("GROQ_API_KEY", ""),
+            os.getenv("OPENROUTER_API_KEY", ""),
+            os.getenv("GEMINI_API_KEY", ""),
+        )
+
+    def _refresh_if_env_changed(self):
+        cur = self._current_env_tuple()
+        if cur != self._env_snapshot:
+            self._load_environment_providers()
+
     def _load_environment_providers(self):
-        self.providers: Dict[str, AIProvider] = {}
+        self._env_snapshot = self._current_env_tuple()
+        self.providers = {}
 
         # 1. OpenAI
-        openai_key = os.getenv("OPENAI_API_KEY", "")
+        openai_key = self._env_snapshot[0]
         if openai_key:
             self.providers["openai"] = OpenAICompatibleProvider(
                 name="openai",
@@ -175,7 +201,7 @@ class AIProviderManager:
             )
 
         # 2. Groq
-        groq_key = os.getenv("GROQ_API_KEY", "")
+        groq_key = self._env_snapshot[1]
         if groq_key:
             self.providers["groq"] = OpenAICompatibleProvider(
                 name="groq",
@@ -184,8 +210,18 @@ class AIProviderManager:
                 default_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
             )
 
-        # 3. Google Gemini (via OpenAI compatibility endpoint)
-        gemini_key = os.getenv("GEMINI_API_KEY", "")
+        # 3. OpenRouter
+        openrouter_key = self._env_snapshot[2]
+        if openrouter_key:
+            self.providers["openrouter"] = OpenAICompatibleProvider(
+                name="openrouter",
+                api_key=openrouter_key,
+                base_url="https://openrouter.ai/api/v1",
+                default_model=os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+            )
+
+        # 4. Google Gemini (via OpenAI compatibility endpoint)
+        gemini_key = self._env_snapshot[3]
         if gemini_key:
             self.providers["gemini"] = OpenAICompatibleProvider(
                 name="gemini",
@@ -196,9 +232,11 @@ class AIProviderManager:
 
     def get_provider_status(self) -> Dict[str, Any]:
         """Return provider availability flags without leaking actual secret keys."""
+        self._refresh_if_env_changed()
         return {
             "has_openai": "openai" in self.providers and self.providers["openai"].is_available(),
             "has_groq": "groq" in self.providers and self.providers["groq"].is_available(),
+            "has_openrouter": "openrouter" in self.providers and self.providers["openrouter"].is_available(),
             "has_gemini": "gemini" in self.providers and self.providers["gemini"].is_available(),
             "active_configured_count": len(self.providers),
             "supports_byok": True,
@@ -216,7 +254,11 @@ class AIProviderManager:
         """
         Execute completion with multi-level fallback.
         Returns response dict on remote success, or None to signal fallback to Local Deterministic Engine.
+        Sets last_byok_error with a sanitized message if a supplied BYOK key fails.
         """
+        self._refresh_if_env_changed()
+        self.last_byok_error = None
+
         # Step 1: User BYOK execution if supplied
         if custom_key and custom_key.strip():
             logger.info("Executing AI completion with user-provided BYOK key.")
@@ -226,6 +268,9 @@ class AIProviderManager:
             if c_name == "groq":
                 base_url = "https://api.groq.com/openai/v1"
                 model = "llama-3.3-70b-versatile"
+            elif c_name == "openrouter":
+                base_url = "https://openrouter.ai/api/v1"
+                model = "openai/gpt-4o-mini"
             elif c_name == "gemini":
                 base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
                 model = "gemini-1.5-flash"
@@ -239,10 +284,12 @@ class AIProviderManager:
             try:
                 return byok_provider.generate(prompt, system_prompt, max_tokens=max_tokens)
             except Exception as exc:
-                logger.warning(f"User BYOK completion failed: {exc}. Falling back to system providers.")
+                safe_reason = f"BYOK ({c_name}) request failed: {getattr(exc, 'message', str(exc))[:160]}"
+                self.last_byok_error = safe_reason
+                logger.warning(f"{safe_reason}. Falling back to local/system providers.")
 
         # Step 2: System Tier 1 & Tier 2 Providers
-        ordered_providers = ["openai", "groq", "gemini"]
+        ordered_providers = ["openai", "groq", "openrouter", "gemini"]
         for p_name in ordered_providers:
             provider = self.providers.get(p_name)
             if provider and provider.is_available():

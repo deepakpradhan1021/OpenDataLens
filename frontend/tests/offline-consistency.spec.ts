@@ -16,10 +16,10 @@ function generate10kCsv(rowCount: number = 10200): string {
   return lines.join("\n");
 }
 
-const TEST_WORKSPACE_ID = `test_ws_722_${Date.now()}`;
-
 test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verification", () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    const safeId = (testInfo.testId || "t").replace(/[^a-zA-Z0-9_-]/g, "").slice(-12);
+    const perTestWorkspaceId = `test_ws_722_${Date.now()}_${safeId}_${Math.random().toString(36).slice(2, 7)}`;
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.addInitScript((wsId) => {
       (window as any).__OPENDATALENS_TEST_MODE__ = true;
@@ -27,7 +27,7 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
         window.localStorage.setItem("opendatalens_workspace_id", wsId);
       }
       window.localStorage.setItem("opendatalens_tour_seen", "true");
-    }, TEST_WORKSPACE_ID);
+    }, perTestWorkspaceId);
   });
 
   test("1. Full 15-step workflow: 10,200 row upload -> clean -> checkpoint -> undo/redo -> restore -> offline chart parity", async ({ page }) => {
@@ -348,11 +348,13 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
     test.setTimeout(45000);
     // Inject a degraded preview-only dataset into IndexedDB (raw_csv_omitted_for_quota: true)
     await page.goto("/visualize");
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_localDB), null, { timeout: 10000 });
 
     await page.evaluate(async () => {
       const wsId = window.localStorage.getItem("opendatalens_workspace_id") || "default";
       const localDB = (window as any).__opendatalens_localDB;
-      if (localDB) {
+      if (!localDB) throw new Error("__opendatalens_localDB is not mounted");
+      {
         await localDB.saveFullWorkspace({
           metadata: {
             id: wsId,
@@ -403,12 +405,14 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
   test("4. Corrupted CSV text in local cache recovers safely to preview rows without uncaught crashes", async ({ page }) => {
     test.setTimeout(45000);
     await page.goto("/visualize");
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_localDB), null, { timeout: 10000 });
 
     // Inject malformed/corrupted CSV into IndexedDB
     await page.evaluate(async () => {
       const wsId = window.localStorage.getItem("opendatalens_workspace_id") || "default";
       const localDB = (window as any).__opendatalens_localDB;
-      if (localDB) {
+      if (!localDB) throw new Error("__opendatalens_localDB is not mounted");
+      {
         await localDB.saveFullWorkspace({
           metadata: {
             id: wsId,
@@ -451,6 +455,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("5. Navigation / beforeunload guard protects unsaved or synchronizing changes", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync), null, { timeout: 7000 });
 
     // Check if beforeunload event listener or workspaceSync service is mounted
     const hasSyncService = await page.evaluate(() => {
@@ -558,6 +564,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("8. Regression: Inconsistent dataset rejected safely without permanent stuck pending-save or navigation lock", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync), null, { timeout: 7000 });
 
     const result = await page.evaluate(async () => {
       const sync = (window as any).__opendatalens_workspaceSync;
@@ -608,6 +616,8 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
 
   test("9. Regression: Overlapping and concurrent immediate/debounced saves execute safely with final outcome", async ({ page }) => {
     await page.goto("/explorer");
+    await expect(page.getByRole("heading", { name: "Dataset Discovery" })).toBeVisible({ timeout: 7000 });
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_workspaceSync && (window as any).__opendatalens_localDB), null, { timeout: 7000 });
 
     const concurrencyResult = await page.evaluate(async () => {
       const sync = (window as any).__opendatalens_workspaceSync;

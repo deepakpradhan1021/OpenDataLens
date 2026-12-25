@@ -251,3 +251,21 @@ def resolve_canonical_session_id(token_or_id: Optional[str], strict: Optional[bo
             "Invalid or untrusted session identity. Please use a server-issued session token from /api/sessions/init."
         )
     return canonical_id
+
+
+def safe_content_disposition(prefix: str, raw_name: str, ext: str) -> str:
+    """
+    Build an ASCII-safe + RFC 5987 Content-Disposition header value that prevents
+    header injection and Starlette latin-1 UnicodeEncodeError crashes on UTF-8 names.
+    """
+    from urllib.parse import quote
+    clean_ext = ext if ext.startswith(".") else f".{ext}"
+    base = re.sub(r"[\r\n\"\\/;]+", "_", str(raw_name or "export")).strip(" ._") or "export"
+    ascii_base = re.sub(r"[^a-zA-Z0-9._-]+", "_", base).strip("_") or "export"
+    ascii_filename = f"{prefix}_{ascii_base}"
+    if not ascii_filename.lower().endswith(clean_ext.lower()):
+        ascii_filename = f"{ascii_filename}{clean_ext}"
+    utf8_filename = f"{prefix}_{base}"
+    if not utf8_filename.lower().endswith(clean_ext.lower()):
+        utf8_filename = f"{utf8_filename}{clean_ext}"
+    return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{quote(utf8_filename)}"

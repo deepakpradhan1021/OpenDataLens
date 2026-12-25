@@ -19,8 +19,10 @@ logger = logging.getLogger(__name__)
 SESSION_TTL_SECONDS = 7200
 # Job TTL: 1 hour after completion/failure before cleanup
 JOB_TTL_SECONDS = 3600
-# Maximum undo history snapshots per session (guards 512MB RAM budget)
+# Maximum undo/redo history snapshots per session (guards 512MB RAM budget)
 MAX_HISTORY_SNAPSHOTS = 8
+# Maximum concurrent in-memory sessions before LRU eviction (guards 512MB RAM budget)
+MAX_ACTIVE_SESSIONS = 25
 
 UUID_OR_SLUG_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 TOKEN_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{8,128}$")
@@ -75,6 +77,13 @@ class SessionStore:
         ]
         for jid in expired_jobs:
             del self._jobs[jid]
+        if len(self._jobs) > 100:
+            completed_jids = sorted(
+                [jid for jid, job in self._jobs.items() if job.get("completed_at")],
+                key=lambda jid: self._jobs[jid]["completed_at"],
+            )
+            while len(self._jobs) > 100 and completed_jids:
+                del self._jobs[completed_jids.pop(0)]
 
         if expired_sessions or expired_jobs:
             logger.info(
@@ -105,6 +114,13 @@ class SessionStore:
         with self._lock:
             self._evict_expired_unlocked()
             if clean_id not in self._sessions:
+                while len(self._sessions) >= MAX_ACTIVE_SESSIONS:
+                    oldest_sid = min(
+                        self._sessions.keys(),
+                        key=lambda sid: self._sessions[sid].get("last_accessed_at", self._sessions[sid].get("updated_at", 0)),
+                    )
+                    del self._sessions[oldest_sid]
+                    logger.info("[SessionStore] LRU-evicted oldest inactive session to preserve RAM ceiling.")
                 self._sessions[clean_id] = {
                     "session_id": clean_id,
                     "dataset": None,
@@ -117,6 +133,8 @@ class SessionStore:
                     "experiments": [],
                     "history": [],
                     "future": [],
+                    "action_log": [],
+                    "action_future": [],
                     "named_checkpoints": {},
                     "last_action": "Initial State",
                     "created_at": now,
@@ -140,12 +158,20 @@ class SessionStore:
             session["comparison_df"] = None
             session["history"] = []
             session["future"] = []
+            session["action_log"] = []
+            session["action_future"] = []
             session["last_action"] = f"Mounted {metadata.get('name', 'dataset')}"
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
 
-    def push_checkpoint(self, session_id: str, new_df: pd.DataFrame, action: str) -> Dict[str, Any]:
+    def push_checkpoint(
+        self,
+        session_id: str,
+        new_df: pd.DataFrame,
+        action: str,
+        action_spec: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Record the current state in the undo history stack and apply new transformed DataFrame.
         Enforces MAX_HISTORY_SNAPSHOTS cap to conserve in-memory RAM.
@@ -170,6 +196,16 @@ class SessionStore:
                     session["history"].pop(0)
 
             session["future"] = []  # Clear redo stack on new action
+            session.setdefault("action_future", []).clear()
+            log_entry = {
+                "action_type": (action_spec or {}).get("action_type", "custom"),
+                "params": dict((action_spec or {}).get("params") or {}),
+                "summary": action,
+                "timestamp": time.time(),
+            }
+            session.setdefault("action_log", []).append(log_entry)
+            if len(session["action_log"]) > 50:
+                session["action_log"].pop(0)
             session["dataset"] = new_df
             updated_meta = dict(current_meta)
             updated_meta["rows"] = int(new_df.shape[0])
@@ -177,6 +213,8 @@ class SessionStore:
             session["metadata"] = updated_meta
             session["last_action"] = action
             session["quality_analysis"] = None  # Invalidate cached quality
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -211,13 +249,20 @@ class SessionStore:
                     "rows": int(current_df.shape[0]),
                     "cols": int(current_df.shape[1])
                 })
+                if len(session["future"]) > MAX_HISTORY_SNAPSHOTS:
+                    session["future"].pop(0)
 
             # Pop previous snapshot
             prev = session["history"].pop()
+            if session.get("action_log"):
+                reverted_spec = session["action_log"].pop()
+                session.setdefault("action_future", []).append(reverted_spec)
             session["dataset"] = prev["df"]
             session["metadata"] = prev["metadata"]
             session["last_action"] = f"Reverted to: {prev['action']}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -251,12 +296,19 @@ class SessionStore:
                     "rows": int(current_df.shape[0]),
                     "cols": int(current_df.shape[1])
                 })
+                if len(session["history"]) > MAX_HISTORY_SNAPSHOTS:
+                    session["history"].pop(0)
 
             nxt = session["future"].pop()
+            if session.get("action_future"):
+                restored_spec = session["action_future"].pop()
+                session.setdefault("action_log", []).append(restored_spec)
             session["dataset"] = nxt["df"]
             session["metadata"] = nxt["metadata"]
             session["last_action"] = f"Restored: {nxt['action']}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -269,6 +321,14 @@ class SessionStore:
                 "can_undo": len(session["history"]) > 0,
                 "can_redo": len(session["future"]) > 0
             }
+
+    def get_action_log(self, session_id: str) -> List[Dict[str, Any]]:
+        """Return structured cleaning operation log for reproducible script generation."""
+        with self._lock:
+            if not self.has_session(session_id):
+                return []
+            session = self.get_or_create_session(session_id)
+            return list(session.get("action_log", []))
 
     def get_history(self, session_id: str) -> Dict[str, Any]:
         """Return history timeline items and undo/redo capabilities."""
@@ -363,6 +423,8 @@ class SessionStore:
             session["metadata"] = dict(cp["metadata"])
             session["last_action"] = f"Restored checkpoint: {name}"
             session["quality_analysis"] = None
+            session["ml_stale"] = True
+            session["explainability_cache"] = {}
 
             now = time.time()
             session["updated_at"] = now
@@ -460,6 +522,18 @@ class SessionStore:
                 return False
             return clean_id in self._sessions
 
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve an existing session without allocating a new slot on unknown IDs."""
+        with self._lock:
+            try:
+                clean_id = self._resolve_session_key(session_id)
+            except ValueError:
+                return None
+            session = self._sessions.get(clean_id)
+            if session is not None:
+                session["last_accessed_at"] = time.time()
+            return session
+
     def set_ml_results(
         self,
         session_id: str,
@@ -483,6 +557,8 @@ class SessionStore:
             session["trained_models"] = trained_models
             session["model_evaluations"] = model_evaluations
             session["comparison_df"] = comparison_df
+            session["ml_stale"] = False
+            session["explainability_cache"] = {}
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
@@ -501,6 +577,8 @@ class SessionStore:
             if "experiments" not in session:
                 session["experiments"] = []
             session["experiments"].append(experiment_data)
+            if len(session["experiments"]) > 50:
+                session["experiments"].pop(0)
             now = time.time()
             session["updated_at"] = now
             session["last_accessed_at"] = now
@@ -559,6 +637,7 @@ class SessionStore:
                 "session_id": clean_id,
                 "status": "pending",
                 "progress": 0,
+                "completed_models": [],
                 "total_models": total_models,
                 "current_model": "",
                 "error": None,
@@ -572,7 +651,8 @@ class SessionStore:
         status: Optional[str] = None,
         progress: Optional[int] = None,
         current_model: Optional[str] = None,
-        error: Optional[str] = None
+        error: Optional[str] = None,
+        completed_models: Optional[List[str]] = None,
     ) -> None:
         with self._lock:
             if job_id in self._jobs:
@@ -586,6 +666,8 @@ class SessionStore:
                     self._jobs[job_id]["current_model"] = current_model
                 if error is not None:
                     self._jobs[job_id]["error"] = error
+                if completed_models is not None:
+                    self._jobs[job_id]["completed_models"] = completed_models
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:

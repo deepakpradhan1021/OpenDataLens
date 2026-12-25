@@ -179,13 +179,12 @@ export async function loadActiveWorkspace(workspaceId?: string): Promise<Restore
       if (!full || !full.dataset) {
         try {
           const allMetas = await localDB.listWorkspaces();
-          const matchingMeta = allMetas.find(
-            (m) => m.id === sid || m.id.startsWith(sid + ".") || sid.startsWith(m.id + ".")
-          );
+          const matchingMeta =
+            allMetas.find(
+              (m) => m.id === sid || m.id.startsWith(sid + ".") || sid.startsWith(m.id + ".")
+            ) || allMetas.find((m) => m.id === "default");
           if (matchingMeta) {
             full = await localDB.getFullWorkspace(matchingMeta.id);
-          } else if (allMetas.length === 1) {
-            full = await localDB.getFullWorkspace(allMetas[0].id);
           }
         } catch {
           // ignore lookup errors

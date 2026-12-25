@@ -6,11 +6,11 @@ This guide documents practical resolutions for common operational questions, con
 
 ## 1. Backend Connectivity & Render Free-Tier Spin-Up
 
-### Symptom: API shows "Waking Backend..." or initial requests take ~45–50 seconds
-- **Technical Cause:** On Render's free tier, the backend web service spins down into an inactive sleep state after 15 minutes of zero inbound traffic. When a new user arrives, the container boots, loads the Python runtime, and starts the FastAPI service.
-- **Application Behavior:** OpenDataLens detects this state through client-side health checks. It displays an amber banner: *"Waking up the backend. This may take up to 50 seconds on Render's free tier."*
+### Symptom: API shows "Waking Backend..." or initial requests take ~45–90 seconds
+- **Technical Cause:** On Render's free tier, the backend web service spins down into an inactive sleep state after 15 minutes of zero inbound traffic. When a new user arrives, the container boots, loads the Python scientific stack (Pandas, Scikit-Learn, SciPy), and starts the FastAPI service.
+- **Application Behavior:** OpenDataLens detects this state through client-side health checks (polling up to 75 seconds). It displays an amber banner: *"Waking up the backend. This may take up to 50 seconds on Render's free tier."*
 - **Resolution:**
-  - Allow 30–50 seconds for the container to initialize. Once awake, the status badge automatically changes to green **API Online**.
+  - Allow 30–90 seconds for the container to initialize on deep sleep; once warm, health checks respond in under a second and the status badge turns green **API Online**.
   - **Your local data is safe:** Any dataset previously loaded into your browser workspace remains fully accessible via IndexedDB while the backend boots.
 
 ---

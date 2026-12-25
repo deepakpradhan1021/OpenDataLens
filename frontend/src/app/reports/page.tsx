@@ -29,10 +29,12 @@ import {
   ChevronRight,
   ShieldCheck,
   AlertCircle,
-  Upload
+  Upload,
+  Search,
+  Edit3,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
-import { api } from "@/lib/api";
+import { api, categorizeApiError } from "@/lib/api";
 import { ContextTip } from "@/components/context-tip";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import {
@@ -42,7 +44,6 @@ import {
   SavedProject,
   ShareInfo
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 
 export default function ReportsPage() {
   const [activeDataset, setActiveDataset] = useState<DatasetPreviewResponse | null>(null);
@@ -73,6 +74,13 @@ export default function ReportsPage() {
   const [projectDesc, setProjectDesc] = useState("");
   const [isSavingProject, setIsSavingProject] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState("");
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [drawerNotice, setDrawerNotice] = useState<string | null>(null);
+  const [revokingShare, setRevokingShare] = useState(false);
 
   // Share State
   const [shareTitle, setShareTitle] = useState("");
@@ -81,6 +89,24 @@ export default function ReportsPage() {
   const [isGeneratingShare, setIsGeneratingShare] = useState(false);
   const [generatedShare, setGeneratedShare] = useState<ShareInfo | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showPreviewModal && !showSaveModal && !showProjectsDrawer && !showShareModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setShowPreviewModal(false);
+        setShowSaveModal(false);
+        setShowProjectsDrawer(false);
+        setShowShareModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showPreviewModal, showSaveModal, showProjectsDrawer, showShareModal]);
 
   useEffect(() => {
     async function init() {
@@ -149,13 +175,11 @@ export default function ReportsPage() {
 
   const handleOpenPreview = async () => {
     setShowPreviewModal(true);
-    if (!previewData) {
-      try {
-        const data = await api.getReportPreview();
-        setPreviewData(data);
-      } catch (err) {
-        console.error("Failed to load preview data", err);
-      }
+    try {
+      const data = await api.getReportPreview();
+      setPreviewData(data);
+    } catch (err: any) {
+      setExportError(categorizeApiError(err).message || "Failed to load report preview.");
     }
   };
 
@@ -164,6 +188,7 @@ export default function ReportsPage() {
     if (!projectName.trim()) return;
     setIsSavingProject(true);
     setSaveSuccessMsg("");
+    setSaveError(null);
     try {
       const res = await api.saveProject(projectName, projectDesc);
       setSaveSuccessMsg("Project saved successfully!");
@@ -174,31 +199,62 @@ export default function ReportsPage() {
         setSaveSuccessMsg("");
       }, 1200);
     } catch (err: any) {
-      alert("Failed to save project: " + (err.response?.data?.detail || err.message));
+      setSaveError("Failed to save project: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsSavingProject(false);
     }
   };
 
   const handleRestoreProject = async (projectId: string) => {
-    if (!confirm("Restoring this project will overwrite the current active workspace. Proceed?")) return;
+    if (confirmRestoreId !== projectId) {
+      setConfirmRestoreId(projectId);
+      return;
+    }
     try {
+      setConfirmRestoreId(null);
       setLoading(true);
       await api.loadProject(projectId);
       window.location.reload();
     } catch (err: any) {
-      alert("Failed to restore project: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to restore project: " + (err.response?.data?.detail || err.message));
       setLoading(false);
     }
   };
 
   const handleDeleteProject = async (projectId: string) => {
-    if (!confirm("Are you sure you want to permanently delete this saved project?")) return;
+    if (confirmDeleteId !== projectId) {
+      setConfirmDeleteId(projectId);
+      return;
+    }
     try {
+      setConfirmDeleteId(null);
       await api.deleteProject(projectId);
       setProjectsList((prev) => prev.filter((p) => p.id !== projectId));
+      setDrawerNotice("Project deleted.");
     } catch (err: any) {
-      alert("Failed to delete project: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to delete project: " + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleRenameProject = async (projectId: string) => {
+    if (!editingProjectName.trim()) return;
+    try {
+      const res = await api.renameProject(projectId, editingProjectName.trim());
+      setProjectsList((prev) => prev.map((p) => (p.id === projectId ? { ...p, ...res.project } : p)));
+      setEditingProjectId(null);
+      setDrawerNotice(`Renamed project to "${res.project.name}".`);
+    } catch (err: any) {
+      setDrawerNotice("Rename failed: " + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleDuplicateProject = async (projectId: string) => {
+    try {
+      const res = await api.duplicateProject(projectId);
+      setProjectsList((prev) => [res.project, ...prev]);
+      setDrawerNotice(`Cloned project "${res.project.name}".`);
+    } catch (err: any) {
+      setDrawerNotice("Duplicate failed: " + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -209,12 +265,12 @@ export default function ReportsPage() {
       setLoading(true);
       const res = await api.importProjectBundle(file);
       if (res.status === "success") {
-        alert(`Project "${res.project?.name || "Bundle"}" imported successfully!`);
+        setDrawerNotice(`Project "${res.project?.name || "Bundle"}" imported successfully.`);
         const updated = await api.listProjects();
         setProjectsList(updated.projects || []);
       }
     } catch (err: any) {
-      alert("Failed to import project bundle: " + (err.response?.data?.detail || err.message));
+      setDrawerNotice("Failed to import project bundle: " + (err.response?.data?.detail || err.message));
     } finally {
       setLoading(false);
       e.target.value = "";
@@ -224,6 +280,7 @@ export default function ReportsPage() {
   const handleCreateShare = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsGeneratingShare(true);
+    setShareError(null);
     try {
       const res = await api.createShare({
         title: shareTitle,
@@ -233,9 +290,25 @@ export default function ReportsPage() {
       });
       setGeneratedShare(res.share);
     } catch (err: any) {
-      alert("Failed to create share link: " + (err.response?.data?.detail || err.message));
+      setShareError("Failed to create share link: " + (err.response?.data?.detail || err.message));
     } finally {
       setIsGeneratingShare(false);
+    }
+  };
+
+  const handleRevokeShare = async () => {
+    if (!generatedShare) return;
+    setRevokingShare(true);
+    setShareError(null);
+    try {
+      await api.revokeShare(generatedShare.token);
+      setGeneratedShare(null);
+      setShowShareModal(false);
+      setExportError(null);
+    } catch (err: any) {
+      setShareError("Failed to revoke share link: " + (err.response?.data?.detail || err.message));
+    } finally {
+      setRevokingShare(false);
     }
   };
 
@@ -296,6 +369,15 @@ export default function ReportsPage() {
   const projectStateUrl = api.getProjectStateUrl();
   const modelUrl = selectedModel ? api.getModelDownloadUrl(selectedModel) : "";
 
+  const handleDownloadWithSession = async (url: string, fallbackName: string) => {
+    try {
+      setExportError(null);
+      await api.downloadFileWithAuth(url, fallbackName);
+    } catch (err: any) {
+      setExportError(categorizeApiError(err).message || `Failed to download ${fallbackName}.`);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 lg:p-8 pb-28 sm:pb-32 selection:bg-emerald-500 selection:text-white transition-colors duration-200">
       <div className="max-w-7xl mx-auto space-y-8">
@@ -310,7 +392,11 @@ export default function ReportsPage() {
               Analytics Reports &amp; Export Depot
             </h1>
             <p className="text-xs text-muted-foreground">
-              Dataset: <strong className="text-foreground">{activeDataset?.metadata.name || "Active Workspace"}</strong> &bull; {activeDataset?.total_rows.toLocaleString()} rows &times; {activeDataset?.total_cols} columns
+              {activeDataset ? (
+                <>Dataset: <strong className="text-foreground">{activeDataset.metadata.name}</strong> &bull; {activeDataset.total_rows.toLocaleString()} rows &times; {activeDataset.total_cols} columns</>
+              ) : (
+                <>Active Workspace Models &amp; Exports</>
+              )}
             </p>
           </div>
 
@@ -411,6 +497,12 @@ export default function ReportsPage() {
         </div>
 
         {/* Primary Export Cards Grid */}
+        {exportError && (
+          <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between">
+            <span>{exportError}</span>
+            <button type="button" onClick={() => setExportError(null)} className="text-xs underline ml-3">Dismiss</button>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {/* Card 1: Executive PDF Dossier */}
           <div className="rounded-2xl border border-border bg-card p-6 flex flex-col justify-between space-y-5 hover:border-emerald-500/50 hover:shadow-md transition-all duration-200">
@@ -429,14 +521,14 @@ export default function ReportsPage() {
               </p>
             </div>
             <div className="flex gap-2">
-              <a
-                href={pdfUrl}
-                download
+              <button
+                type="button"
+                onClick={() => handleDownloadWithSession(pdfUrl, "OpenDataLens_Report.pdf")}
                 className="flex-1 inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
               >
                 <Download className="w-4 h-4" />
                 <span>Download PDF</span>
-              </a>
+              </button>
               <button
                 onClick={handleOpenPreview}
                 className="px-3 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
@@ -460,17 +552,17 @@ export default function ReportsPage() {
                 <h3 className="font-semibold text-base text-foreground mt-2">Executive Excel Dossier (.xlsx)</h3>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Comprehensive 6-sheet workbook with Overview, Data Dictionary, Quality Audit, Cleaning Lineage, and Top Records.
+                Comprehensive 6-sheet workbook with Overview, Column Dictionary, Quality Audit, Cleaning Lineage, Model Leaderboard, and Data Sample.
               </p>
             </div>
-            <a
-              href={excelUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(excelUrl, "OpenDataLens_Dossier.xlsx")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
             >
               <Download className="w-4 h-4" />
               <span>Download Excel (.xlsx)</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 3: Cleaned Dataset CSV */}
@@ -489,14 +581,14 @@ export default function ReportsPage() {
                 Download the transformed dataset with imputed values, cleaned duplicates, and standard headers for Jupyter/Pandas.
               </p>
             </div>
-            <a
-              href={csvUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(csvUrl, "opendatalens_cleaned.csv")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Cleaned CSV</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 4: Interactive HTML Dossier */}
@@ -515,14 +607,14 @@ export default function ReportsPage() {
                 Self-contained, responsive report featuring metadata, data quality health scores, model scoreboard, and lineage.
               </p>
             </div>
-            <a
-              href={htmlUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(htmlUrl, "OpenDataLens_Report.html")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download HTML Dossier</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 5: Machine-Readable JSON Snapshot */}
@@ -541,14 +633,14 @@ export default function ReportsPage() {
                 Complete reproducible session snapshot including cleaning lineage, model configurations, and telemetry.
               </p>
             </div>
-            <a
-              href={projectStateUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(projectStateUrl, "OpenDataLens_ProjectState.json")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Project JSON</span>
-            </a>
+            </button>
           </div>
 
           {/* Card 6: GitHub README Markdown */}
@@ -567,14 +659,14 @@ export default function ReportsPage() {
                 Pre-formatted GitHub Flavored Markdown summary ready for pull request descriptions, model cards, or research papers.
               </p>
             </div>
-            <a
-              href={mdUrl}
-              download
+            <button
+              type="button"
+              onClick={() => handleDownloadWithSession(mdUrl, "OpenDataLens_Summary.md")}
               className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Download Markdown</span>
-            </a>
+            </button>
           </div>
         </div>
 
@@ -610,14 +702,14 @@ export default function ReportsPage() {
               </div>
 
               <div className="flex justify-start md:justify-end">
-                <a
-                  href={modelUrl}
-                  download
+                <button
+                  type="button"
+                  onClick={() => handleDownloadWithSession(modelUrl, `${selectedModel}_pipeline.joblib`)}
                   className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-md shadow-emerald-600/30 transition-all active:scale-95"
                 >
                   <Download className="w-4 h-4" />
                   <span>Export {selectedModel} .joblib</span>
-                </a>
+                </button>
               </div>
             </div>
           </div>
@@ -642,7 +734,12 @@ export default function ReportsPage() {
 
       {/* MODAL 1: REPORT PREVIEW MODAL */}
       {showPreviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Interactive Report Preview"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 sm:p-6 border-b border-border bg-muted/30">
@@ -651,15 +748,17 @@ export default function ReportsPage() {
                 <h3 className="text-base font-bold text-foreground">Interactive Report Preview</h3>
               </div>
               <div className="flex items-center space-x-2">
-                <a
-                  href={pdfUrl}
-                  download
+                <button
+                  type="button"
+                  onClick={() => handleDownloadWithSession(pdfUrl, "OpenDataLens_Report.pdf")}
                   className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Download PDF</span>
-                </a>
+                </button>
                 <button
+                  type="button"
+                  aria-label="Close report preview"
                   onClick={() => setShowPreviewModal(false)}
                   className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                 >
@@ -688,15 +787,15 @@ export default function ReportsPage() {
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
                   <span className="text-[10px] font-mono uppercase text-muted-foreground">Dimensions</span>
                   <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-                    {activeDataset?.total_rows.toLocaleString()} &times; {activeDataset?.total_cols}
+                    {activeDataset ? `${activeDataset.total_rows.toLocaleString()} × ${activeDataset.total_cols}` : "N/A"}
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
                   <span className="text-[10px] font-mono uppercase text-muted-foreground">Quality Score</span>
                   <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-                    {previewData?.quality_summary?.overview?.completeness_score
-                      ? `${previewData.quality_summary.overview.completeness_score.toFixed(1)}%`
-                      : "100.0%"}
+                    {previewData?.quality_summary?.overview?.completeness_score != null
+                      ? `${Number(previewData.quality_summary.overview.completeness_score).toFixed(1)}%`
+                      : "N/A"}
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-center">
@@ -713,9 +812,23 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Sample Data Table */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-semibold text-foreground">Dataset Records Preview</h4>
+              {/* Sample Data Table (filtered by includedSections) */}
+              {includedSections.includes("cleaning") && previewData?.clean_history && previewData.clean_history.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-foreground">Cleaning Lineage ({previewData.clean_history.length} steps)</h4>
+                  <div className="space-y-1 max-h-32 overflow-y-auto text-xs font-mono">
+                    {previewData.clean_history.map((st: any, idx: number) => (
+                      <div key={idx} className="p-2 rounded bg-muted/40 border border-border">
+                        Step {st.step ?? idx + 1}: {st.action}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {includedSections.includes("sample") && (
+                <div className="space-y-3">
+                  <h4 className="text-sm font-semibold text-foreground">Dataset Records Preview</h4>
                 <div className="overflow-x-auto border border-border rounded-xl">
                   <table className="w-full text-xs text-left">
                     <thead className="bg-muted/50 text-muted-foreground font-medium border-b border-border">
@@ -740,7 +853,8 @@ export default function ReportsPage() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -748,7 +862,12 @@ export default function ReportsPage() {
 
       {/* MODAL 2: SAVE PROJECT MODAL */}
       {showSaveModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save Analysis Project"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -756,6 +875,8 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Save Analysis Project</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close save project modal"
                 onClick={() => setShowSaveModal(false)}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
@@ -793,6 +914,11 @@ export default function ReportsPage() {
                   <span>{saveSuccessMsg}</span>
                 </div>
               )}
+              {saveError && (
+                <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs border border-rose-500/30">
+                  {saveError}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -818,7 +944,12 @@ export default function ReportsPage() {
 
       {/* DRAWER: SAVED PROJECTS DRAWER */}
       {showProjectsDrawer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Saved Projects Drawer"
+        >
           <div className="bg-card border-l border-border w-full max-w-lg h-full flex flex-col shadow-2xl p-6 space-y-6 overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -826,6 +957,8 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Saved Projects ({projectsList.length})</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close saved projects drawer"
                 onClick={() => setShowProjectsDrawer(false)}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
@@ -844,8 +977,24 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Import Button */}
-            <div>
+            {/* Search & Import */}
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={projectSearch}
+                  onChange={(e) => setProjectSearch(e.target.value)}
+                  placeholder="Search saved projects..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-border bg-background text-xs text-foreground focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              {drawerNotice && (
+                <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs text-foreground flex items-center justify-between">
+                  <span>{drawerNotice}</span>
+                  <button type="button" onClick={() => setDrawerNotice(null)} className="text-[11px] underline ml-2">Dismiss</button>
+                </div>
+              )}
               <label
                 htmlFor="bundle-import-input"
                 className="w-full inline-flex items-center justify-center space-x-2 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-xs font-semibold cursor-pointer transition-colors shadow-sm"
@@ -862,21 +1011,54 @@ export default function ReportsPage() {
               />
             </div>
 
-            {projectsList.length === 0 ? (
+            {projectsList.filter((p) => {
+              const q = projectSearch.trim().toLowerCase();
+              return !q || p.name.toLowerCase().includes(q) || (p.dataset_name || "").toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q);
+            }).length === 0 ? (
               <div className="py-12 text-center space-y-3">
                 <Bookmark className="w-8 h-8 text-muted-foreground mx-auto opacity-40" />
-                <p className="text-xs text-muted-foreground">No saved projects found in store.</p>
+                <p className="text-xs text-muted-foreground">No matching saved projects found in store.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {projectsList.map((p) => (
+                {projectsList
+                  .filter((p) => {
+                    const q = projectSearch.trim().toLowerCase();
+                    return !q || p.name.toLowerCase().includes(q) || (p.dataset_name || "").toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q);
+                  })
+                  .map((p) => (
                   <div
                     key={p.id}
                     className="p-4 rounded-xl border border-border bg-muted/20 space-y-3 hover:border-emerald-500/40 transition-all"
                   >
-                    <div className="flex items-start justify-between">
-                      <div className="space-y-0.5">
-                        <h4 className="font-semibold text-sm text-foreground">{p.name}</h4>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5 flex-1">
+                        {editingProjectId === p.id ? (
+                          <div className="flex items-center space-x-1.5">
+                            <input
+                              type="text"
+                              value={editingProjectName}
+                              onChange={(e) => setEditingProjectName(e.target.value)}
+                              className="flex-1 bg-background border border-emerald-500 rounded-lg px-2 py-1 text-xs text-foreground"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameProject(p.id)}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingProjectId(null)}
+                              className="px-2 py-1 rounded-lg border border-border text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <h4 className="font-semibold text-sm text-foreground">{p.name}</h4>
+                        )}
                         <p className="text-[11px] text-muted-foreground">{p.dataset_name} &bull; {p.total_rows.toLocaleString()} rows</p>
                       </div>
                       <span className="text-[10px] font-mono text-muted-foreground">
@@ -888,30 +1070,78 @@ export default function ReportsPage() {
                       <p className="text-xs text-muted-foreground line-clamp-2">{p.description}</p>
                     )}
 
-                    <div className="flex items-center justify-between pt-2 border-t border-border/60">
-                      <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           onClick={() => handleRestoreProject(p.id)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                            confirmRestoreId === p.id
+                              ? "bg-amber-600 hover:bg-amber-500 text-white"
+                              : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                          }`}
                         >
-                          Restore
+                          {confirmRestoreId === p.id ? "Confirm Restore?" : "Restore"}
                         </button>
-                        <a
-                          href={api.getProjectBundleUrl(p.id)}
-                          download
-                          className="px-3 py-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-medium transition-colors"
+                        {confirmRestoreId === p.id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreId(null)}
+                            className="px-2 py-1.5 rounded-lg bg-muted text-foreground border border-border text-xs"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadWithSession(api.getProjectBundleUrl(p.id), `${p.name || p.id}.odl.zip`)}
+                          className="px-2.5 py-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-medium transition-colors"
                           title="Download .odl archive"
                         >
-                          Bundle (.odl)
-                        </a>
+                          .odl
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProjectId(p.id);
+                            setEditingProjectName(p.name);
+                          }}
+                          className="p-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
+                          title="Rename project"
+                          aria-label={`Rename ${p.name}`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateProject(p.id)}
+                          className="p-1.5 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border text-xs transition-colors"
+                          title="Duplicate project"
+                          aria-label={`Duplicate ${p.name}`}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <button
-                        onClick={() => handleDeleteProject(p.id)}
-                        className="p-1.5 text-muted-foreground hover:text-red-500 transition-colors"
-                        title="Delete project"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleDeleteProject(p.id)}
+                          className={`p-1.5 rounded-lg transition-colors text-xs ${
+                            confirmDeleteId === p.id ? "bg-rose-600 text-white px-2 font-semibold" : "text-muted-foreground hover:text-red-500"
+                          }`}
+                          title="Delete project"
+                          aria-label={`Delete ${p.name}`}
+                        >
+                          {confirmDeleteId === p.id ? "Confirm Delete?" : <Trash2 className="w-4 h-4" />}
+                        </button>
+                        {confirmDeleteId === p.id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 rounded-lg bg-muted text-foreground border border-border text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -923,7 +1153,12 @@ export default function ReportsPage() {
 
       {/* MODAL 3: SHARE MODAL */}
       {showShareModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share Report Link"
+        >
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center space-x-2">
@@ -931,15 +1166,24 @@ export default function ReportsPage() {
                 <h3 className="font-bold text-base text-foreground">Share Report Link</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close share modal"
                 onClick={() => {
                   setShowShareModal(false);
                   setGeneratedShare(null);
+                  setShareError(null);
                 }}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {shareError && (
+              <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs border border-rose-500/30">
+                {shareError}
+              </div>
+            )}
 
             {!generatedShare ? (
               <form onSubmit={handleCreateShare} className="space-y-4">
@@ -1029,7 +1273,7 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                <div className="pt-2 text-center">
+                <div className="pt-2 flex items-center justify-between">
                   <Link
                     href={generatedShare.share_url}
                     target="_blank"
@@ -1038,15 +1282,21 @@ export default function ReportsPage() {
                     <span>Open Public View</span>
                     <ExternalLink className="w-3 h-3" />
                   </Link>
+                  <button
+                    type="button"
+                    disabled={revokingShare}
+                    onClick={handleRevokeShare}
+                    className="inline-flex items-center space-x-1 text-xs text-rose-600 dark:text-rose-400 hover:underline font-semibold disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{revokingShare ? "Revoking..." : "Revoke Link"}</span>
+                  </button>
                 </div>
               </div>
             )}
           </div>
         </div>
       )}
-
-      {/* Floating Retro Dock */}
-      <RetroDock />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
-const SHARED_WORKSPACE_ID = `e2e_workspace_${Date.now()}`;
+let currentWorkspaceId = `e2e_workspace_${Date.now()}`;
 
 test.describe("OpenDataLens End-to-End Suite", () => {
   test.beforeEach(async ({ page }) => {
@@ -10,7 +10,18 @@ test.describe("OpenDataLens End-to-End Suite", () => {
     await page.addInitScript((wsId) => {
       window.localStorage.setItem("opendatalens_workspace_id", wsId);
       window.localStorage.setItem("opendatalens_tour_seen", "true");
-    }, SHARED_WORKSPACE_ID);
+    }, currentWorkspaceId);
+  });
+
+  test.afterEach(async ({ page }) => {
+    try {
+      const token = await page.evaluate(() => window.localStorage.getItem("opendatalens_workspace_id"));
+      if (token && token.length >= 8) {
+        currentWorkspaceId = token;
+      }
+    } catch {
+      // Ignore if page closed
+    }
   });
   test("1. Landing Page renders branding, hero and navigation without fake badges", async ({ page }) => {
     await page.goto("/");
@@ -82,8 +93,11 @@ test.describe("OpenDataLens End-to-End Suite", () => {
     await expect(trainBtn).toBeVisible();
     await trainBtn.click();
 
-    // Wait for the background worker to finish and automatically route to /comparison
-    await page.waitForURL("**/comparison", { timeout: 30000 });
+    // Wait for the background worker to finish and click View Comparison & XAI CTA
+    const viewComparisonLink = page.getByRole("link", { name: /View Comparison/i });
+    await expect(viewComparisonLink).toBeVisible({ timeout: 30000 });
+    await viewComparisonLink.click();
+    await page.waitForURL("**/comparison", { timeout: 15000 });
     await expect(page.getByRole("heading", { name: /Model Comparison/i })).toBeVisible({ timeout: 10000 });
   });
 

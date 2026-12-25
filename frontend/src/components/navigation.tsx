@@ -53,6 +53,7 @@ export function Navigation() {
   const [coldStartNotice, setColdStartNotice] = useState<string | null>(null);
   const [, setWorkspaceId] = useState<string>("");
   const [clearing, setClearing] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [moreDropdownOpen, setMoreDropdownOpen] = useState(false);
   const [optionsDropdownOpen, setOptionsDropdownOpen] = useState(false);
   const [datasetDropdownOpen, setDatasetDropdownOpen] = useState(false);
@@ -108,11 +109,15 @@ export function Navigation() {
   }, [refreshActiveDataset]);
 
   useEffect(() => {
-    // Check and initialize server-verified Workspace ID
+    // Check and initialize server-verified Workspace ID before refreshing active dataset
     setWorkspaceId(getWorkspaceId());
-    api.initializeSession().then((token) => {
-      if (token) setWorkspaceId(token);
-    });
+    api.initializeSession()
+      .then((token) => {
+        if (token) setWorkspaceId(token);
+      })
+      .finally(() => {
+        checkConnection();
+      });
 
     // Subscribe to global cold-start state
     const unsubscribe = subscribeColdStart((status) => {
@@ -125,12 +130,20 @@ export function Navigation() {
       }
     });
 
-    checkConnection();
-
     return () => {
       unsubscribe();
     };
-  }, [pathname, checkConnection]);
+  }, [checkConnection]);
+
+  // Refresh active dataset name cleanly on subsequent route transitions
+  const hasMountedRef = useRef(false);
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    refreshActiveDataset();
+  }, [pathname, refreshActiveDataset]);
 
   // Close all menus on pathname route change
   useEffect(() => {
@@ -138,6 +151,7 @@ export function Navigation() {
     setOptionsDropdownOpen(false);
     setDatasetDropdownOpen(false);
     setMobileMenuOpen(false);
+    setConfirmingReset(false);
   }, [pathname]);
 
   // Close dropdowns on outside click or Escape key
@@ -188,10 +202,9 @@ export function Navigation() {
   }, []);
 
   const handleClearWorkspace = async () => {
-    if (!confirm("Are you sure you want to clear this workspace? All active datasets, models, and evaluations will be reset.")) {
-      return;
-    }
     setClearing(true);
+    setConfirmingReset(false);
+    setOptionsDropdownOpen(false);
     try {
       await api.clearWorkspace();
       setActiveDatasetName(null);
@@ -207,10 +220,10 @@ export function Navigation() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/85 backdrop-blur-xl transition-all duration-200">
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-4 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-1.5 md:gap-2">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-4 md:px-4 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-1.5 md:gap-2">
         {/* Left Section: Brand Logo & Beta */}
-        <div className="flex items-center gap-2 group shrink-0">
-          <Link href="/" className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2 group shrink-0 min-w-0">
+          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 flex items-center justify-center shadow-sm shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200 shrink-0">
               <Layers className="w-4 h-4 text-white" />
             </div>
@@ -218,7 +231,7 @@ export function Navigation() {
               <span className="font-semibold text-sm sm:text-base tracking-tight text-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors whitespace-nowrap">
                 OpenDataLens
               </span>
-              <span className="text-[10px] uppercase font-mono font-semibold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 tracking-wider">
+              <span className="inline-block text-[9px] sm:text-[10px] uppercase font-mono font-semibold px-1 sm:px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 tracking-wider shrink-0">
                 BETA
               </span>
             </div>
@@ -226,7 +239,7 @@ export function Navigation() {
         </div>
 
         {/* Center Section: Primary Navigation & More Dropdown (Tablet & Desktop) */}
-        <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5">
+        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
@@ -304,11 +317,11 @@ export function Navigation() {
                 onClick={() => setDatasetDropdownOpen((prev) => !prev)}
                 aria-expanded={datasetDropdownOpen}
                 aria-haspopup="true"
-                className="flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-mono whitespace-nowrap shrink-0 transition-colors focus:outline-none"
+                className="flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-mono whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 title="Active dataset details and quick navigation"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="max-w-[80px] lg:max-w-[130px] xl:max-w-[160px] truncate">{activeDatasetName}</span>
+                <span className="max-w-[48px] lg:max-w-[110px] xl:max-w-[155px] truncate">{activeDatasetName}</span>
                 <ChevronDown className={`w-3 h-3 text-emerald-600 dark:text-emerald-400 transition-transform duration-150 ${datasetDropdownOpen ? "rotate-180" : ""}`} />
               </button>
 
@@ -507,21 +520,41 @@ export function Navigation() {
                       </div>
                     </Link>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOptionsDropdownOpen(false);
-                        handleClearWorkspace();
-                      }}
-                      disabled={clearing}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors text-left"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                      <div className="flex flex-col">
-                        <span className="font-medium">Reset Workspace</span>
-                        <span className="text-[10px] text-muted-foreground">Clear current workspace state</span>
+                    {!confirmingReset ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingReset(true)}
+                        disabled={clearing}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors text-left"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <div className="flex flex-col">
+                          <span className="font-medium">Reset Workspace</span>
+                          <span className="text-[10px] text-muted-foreground">Clear current workspace state</span>
+                        </div>
+                      </button>
+                    ) : (
+                      <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-1.5 text-[11px]">
+                        <div className="font-semibold text-rose-700 dark:text-rose-300">Clear active workspace &amp; models?</div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleClearWorkspace}
+                            disabled={clearing}
+                            className="flex-1 px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                          >
+                            Confirm Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingReset(false)}
+                            className="px-2 py-1 rounded bg-card border border-border text-foreground hover:bg-muted"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
-                    </button>
+                    )}
                   </div>
                 </div>
 
@@ -576,6 +609,7 @@ export function Navigation() {
             </div>
           )}
 
+          <nav aria-label="Mobile navigation" className="space-y-3.5">
           {/* 1. Primary Navigation */}
           <div>
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
@@ -631,6 +665,7 @@ export function Navigation() {
               })}
             </div>
           </div>
+          </nav>
 
           {/* 3. System & Workspace Management */}
           <div>
@@ -738,18 +773,41 @@ export function Navigation() {
               </Link>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                handleClearWorkspace();
-              }}
-              disabled={clearing}
-              className="w-full mt-2 flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border/80 bg-muted/20 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 text-xs font-medium transition-colors"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Reset Workspace</span>
-            </button>
+            {!confirmingReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(true)}
+                disabled={clearing}
+                className="w-full mt-2 flex items-center justify-center gap-1.5 p-2 rounded-lg border border-border/80 bg-muted/20 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 text-xs font-medium transition-colors"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Reset Workspace</span>
+              </button>
+            ) : (
+              <div className="mt-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-2 text-xs">
+                <div className="font-semibold text-rose-700 dark:text-rose-300 text-center">Clear active workspace &amp; models?</div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleClearWorkspace();
+                    }}
+                    disabled={clearing}
+                    className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingReset(false)}
+                    className="px-3 py-1.5 rounded-lg bg-card border border-border text-foreground hover:bg-muted font-medium"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 4. Full-width Launch ML Studio CTA */}
@@ -782,10 +840,10 @@ export function Navigation() {
 
       {/* Render Free-Tier Cold Start Banner */}
       {coldStartNotice && (
-        <div className="bg-amber-500/10 border-t border-b border-amber-500/20 px-3 sm:px-4 py-1 text-[11px] font-mono text-amber-300 flex flex-wrap items-center justify-center gap-1.5 text-center animate-in fade-in duration-200">
-          <Ring className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+        <div className="bg-amber-500/10 border-t border-b border-amber-500/25 px-3 sm:px-4 py-1 text-[11px] font-mono text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-center gap-1.5 text-center animate-in fade-in duration-200">
+          <Ring className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
           <span className="font-medium">{coldStartNotice}</span>
-          <span className="text-zinc-500 hidden lg:inline">• Render free-tier instances spin down after inactivity</span>
+          <span className="text-amber-700/80 dark:text-zinc-400 hidden lg:inline">• Render free-tier instances spin down after inactivity</span>
         </div>
       )}
     </header>

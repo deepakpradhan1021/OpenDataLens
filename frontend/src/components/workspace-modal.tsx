@@ -46,8 +46,11 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -67,12 +70,51 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
 
   useEffect(() => {
     if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       loadData();
       setActionNotice(null);
+      setActionError(null);
       setConfirmDeleteId(null);
       setConfirmClearAll(false);
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    const t = setTimeout(() => {
+      dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
+    }, 0);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      clearTimeout(t);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -86,22 +128,31 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setEditingId(null);
       return;
     }
-    const ws = await localDB.getWorkspaceMetadata(id);
-    if (ws) {
-      ws.name = editName.trim();
-      ws.updated_at = new Date().toISOString();
-      await localDB.saveWorkspaceMetadata(ws);
-      setActionNotice(`Renamed to "${ws.name}"`);
-      await loadData();
+    try {
+      const ws = await localDB.getWorkspaceMetadata(id);
+      if (ws) {
+        ws.name = editName.trim();
+        ws.updated_at = new Date().toISOString();
+        await localDB.saveWorkspaceMetadata(ws);
+        setActionNotice(`Renamed to "${ws.name}"`);
+        await loadData();
+      }
+    } catch (err: any) {
+      setActionError(`Rename failed: ${err?.message || String(err)}`);
+    } finally {
+      setEditingId(null);
     }
-    setEditingId(null);
   };
 
   const handleDelete = async (id: string) => {
-    await localDB.deleteWorkspace(id);
-    setConfirmDeleteId(null);
-    setActionNotice("Workspace permanently removed from local storage.");
-    await loadData();
+    try {
+      await localDB.deleteWorkspace(id);
+      setConfirmDeleteId(null);
+      setActionNotice("Workspace permanently removed from local storage.");
+      await loadData();
+    } catch (err: any) {
+      setActionError(`Delete failed: ${err?.message || String(err)}`);
+    }
   };
 
   const handleRestore = async (id: string) => {
@@ -109,7 +160,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setLoading(true);
       const full = await localDB.getFullWorkspace(id);
       if (!full) {
-        alert("Workspace snapshot not found in local IndexedDB.");
+        setActionError("Workspace snapshot not found in local IndexedDB.");
         return;
       }
 
@@ -138,7 +189,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
         window.location.reload();
       }, 700);
     } catch (err: any) {
-      alert(`Restoration failed: ${err.message}`);
+      setActionError(`Restoration failed: ${err.message || String(err)}`);
     } finally {
       setLoading(false);
     }
@@ -159,7 +210,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
     try {
       await workspaceSync.exportWorkspaceJSON(id);
     } catch (e: any) {
-      alert(`Export failed: ${e.message}`);
+      setActionError(`Export failed: ${e.message || String(e)}`);
     }
   };
 
@@ -177,7 +228,7 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
       setActiveId(newId);
       if (onWorkspaceRestored) onWorkspaceRestored();
     } catch (err: any) {
-      alert(`Import error: ${err.message}`);
+      setActionError(`Import error: ${err.message || String(err)}`);
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -185,15 +236,27 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
   };
 
   const handleClearAll = async () => {
-    await localDB.clearAllWorkspaceData();
-    setConfirmClearAll(false);
-    setActionNotice("All local browser workspaces have been purged.");
-    await loadData();
+    try {
+      await localDB.clearAllWorkspaceData();
+      setConfirmClearAll(false);
+      setActionNotice("All local browser workspaces have been purged.");
+      await loadData();
+    } catch (err: any) {
+      setActionError(`Purge failed: ${err?.message || String(err)}`);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="workspace-modal-title"
+    >
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border bg-muted/20">
           <div className="flex items-center gap-3">
@@ -201,25 +264,35 @@ export function WorkspaceModal({ isOpen, onClose, onWorkspaceRestored }: Workspa
               <FolderArchive className="size-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-foreground">Local Workspaces &amp; Persistence</h2>
+              <h2 id="workspace-modal-title" className="text-base font-semibold text-foreground">Local Workspaces &amp; Persistence</h2>
               <p className="text-xs text-muted-foreground">
                 IndexedDB storage • 100% private in browser • Zero external cloud required
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close workspace manager"
             className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* Action Notice */}
+        {/* Action Notice & Error */}
         {actionNotice && (
           <div className="px-5 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center justify-between">
             <span>{actionNotice}</span>
-            <button onClick={() => setActionNotice(null)} className="opacity-75 hover:opacity-100">
+            <button onClick={() => setActionNotice(null)} aria-label="Dismiss notice" className="opacity-75 hover:opacity-100">
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
+        {actionError && (
+          <div role="alert" className="px-5 py-2.5 bg-rose-500/10 border-b border-rose-500/20 text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center justify-between">
+            <span>{actionError}</span>
+            <button onClick={() => setActionError(null)} aria-label="Dismiss error" className="opacity-75 hover:opacity-100">
               <X className="size-3" />
             </button>
           </div>

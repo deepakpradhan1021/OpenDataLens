@@ -13,6 +13,9 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
     f1_score,
+    roc_auc_score,
+    average_precision_score,
+    log_loss,
     confusion_matrix,
     classification_report,
     r2_score,
@@ -57,22 +60,49 @@ def evaluate_classification_model(
     cm = confusion_matrix(y_test, y_pred, labels=unique_labels)
     report = classification_report(y_test, y_pred, labels=unique_labels, output_dict=True, zero_division=0)
 
+    # Probability-based metrics (ROC-AUC, PR-AUC, Log Loss)
+    roc_auc = None
+    pr_auc = None
+    lloss = None
+    if y_prob is not None and len(unique_labels) >= 2:
+        try:
+            classes = list(getattr(pipeline, "classes_", unique_labels))
+            if len(classes) == 2 and y_prob.shape[1] == 2:
+                pos_lbl = classes[1]
+                y_bin = (pd.Series(y_test).values == pos_lbl).astype(int)
+                if len(set(y_bin)) == 2:
+                    roc_auc = round(float(roc_auc_score(y_bin, y_prob[:, 1])), 4)
+                    pr_auc = round(float(average_precision_score(y_bin, y_prob[:, 1])), 4)
+            elif len(classes) > 2 and y_prob.shape[1] == len(classes):
+                roc_auc = round(float(roc_auc_score(y_test, y_prob, multi_class="ovr", average="weighted", labels=classes)), 4)
+            lloss = round(float(log_loss(y_test, y_prob, labels=classes)), 4)
+        except Exception:
+            pass
+
     # Class imbalance diagnostics
     class_counts = pd.Series(y_test).value_counts(normalize=True)
     min_class_pct = round(float(class_counts.min() * 100.0), 2)
     is_imbalanced = min_class_pct < 15.0
 
+    metrics_dict: Dict[str, float] = {
+        "accuracy": acc,
+        "precision_macro": prec_macro,
+        "recall_macro": rec_macro,
+        "f1_macro": f1_mac,
+        "f1_weighted": f1_wt,
+    }
+    if roc_auc is not None:
+        metrics_dict["roc_auc"] = roc_auc
+    if pr_auc is not None:
+        metrics_dict["pr_auc"] = pr_auc
+    if lloss is not None:
+        metrics_dict["log_loss"] = lloss
+
     res = {
         "model_name": model_display_name,
         "problem_type": "classification",
         "fit_time": fit_time,
-        "metrics": {
-            "accuracy": acc,
-            "precision_macro": prec_macro,
-            "recall_macro": rec_macro,
-            "f1_macro": f1_mac,
-            "f1_weighted": f1_wt
-        },
+        "metrics": metrics_dict,
         "confusion_matrix": cm.tolist(),
         "class_labels": str_labels,
         "classification_report": report,
@@ -89,6 +119,14 @@ def evaluate_classification_model(
     return res
 
 
+def _safe_metric_float(val: Any, default: float = 0.0) -> float:
+    try:
+        num = float(val)
+        return round(num, 4) if np.isfinite(num) else default
+    except Exception:
+        return default
+
+
 def evaluate_regression_model(
     pipeline: Any,
     X_test: pd.DataFrame,
@@ -102,11 +140,11 @@ def evaluate_regression_model(
     """
     y_pred = pipeline.predict(X_test)
 
-    r2 = round(float(r2_score(y_test, y_pred)), 4)
-    mae = round(float(mean_absolute_error(y_test, y_pred)), 4)
-    mse = round(float(mean_squared_error(y_test, y_pred)), 4)
-    rmse = round(float(np.sqrt(mse)), 4)
-    evs = round(float(explained_variance_score(y_test, y_pred)), 4)
+    r2 = _safe_metric_float(r2_score(y_test, y_pred), 0.0) if len(y_test) >= 2 else 0.0
+    mae = _safe_metric_float(mean_absolute_error(y_test, y_pred), 0.0)
+    mse = _safe_metric_float(mean_squared_error(y_test, y_pred), 0.0)
+    rmse = _safe_metric_float(np.sqrt(mse), 0.0)
+    evs = _safe_metric_float(explained_variance_score(y_test, y_pred), 0.0) if len(y_test) >= 2 else 0.0
 
     res = {
         "model_name": model_display_name,
@@ -176,39 +214,75 @@ def compute_model_explainability(
                 "relative_pct": round(100.0 / max(len(feature_names), 1), 2)
             })
 
-    # 2. Native Model Feature Importance / Coefficients
+    # 2. Native Model Feature Importance / Coefficients (aggregating across OneHotEncoded columns)
     native_importances: List[Dict[str, Any]] = []
     estimator = getattr(pipeline, "named_steps", {}).get("estimator", getattr(pipeline, "named_steps", {}).get("model", pipeline))
+    preprocessor = getattr(pipeline, "named_steps", {}).get("preprocessor")
     has_native = False
 
-    if hasattr(estimator, "feature_importances_"):
-        raw_fi = estimator.feature_importances_
-        if len(raw_fi) == len(feature_names):
-            has_native = True
-            total_fi = float(np.sum(raw_fi))
-            for i, col in enumerate(feature_names):
-                val = float(raw_fi[i])
-                pct = round((val / total_fi * 100.0), 2) if total_fi > 0 else 0.0
-                native_importances.append({
-                    "feature": col,
-                    "importance": round(val, 4),
-                    "relative_pct": pct
-                })
-            native_importances.sort(key=lambda x: x["importance"], reverse=True)
+    def _map_transformed_weights(raw_vec: np.ndarray) -> Optional[Dict[str, float]]:
+        if len(raw_vec) == len(feature_names):
+            return {col: float(raw_vec[i]) for i, col in enumerate(feature_names)}
+        if preprocessor is not None and hasattr(preprocessor, "transformers_"):
+            try:
+                grouped = {col: 0.0 for col in feature_names}
+                cursor = 0
+                for t_name, trans_obj, t_cols in preprocessor.transformers_:
+                    if t_name == "remainder" or trans_obj == "drop":
+                        continue
+                    if t_name == "num":
+                        for col in t_cols:
+                            if cursor < len(raw_vec) and col in grouped:
+                                grouped[col] += float(raw_vec[cursor])
+                            cursor += 1
+                    elif t_name == "cat":
+                        encoder = trans_obj.named_steps.get("encoder") if hasattr(trans_obj, "named_steps") else trans_obj
+                        cats_list = getattr(encoder, "categories_", None)
+                        if cats_list is not None and len(cats_list) == len(t_cols):
+                            for col, cats in zip(t_cols, cats_list):
+                                span = len(cats)
+                                if col in grouped:
+                                    grouped[col] += float(sum(raw_vec[cursor:cursor + span]))
+                                cursor += span
+                if cursor == len(raw_vec):
+                    return grouped
+            except Exception:
+                pass
+        if preprocessor is not None and hasattr(preprocessor, "get_feature_names_out"):
+            try:
+                t_names = list(preprocessor.get_feature_names_out())
+                if len(t_names) == len(raw_vec):
+                    grouped = {col: 0.0 for col in feature_names}
+                    ordered_feats = sorted(feature_names, key=len, reverse=True)
+                    for idx_t, t_name in enumerate(t_names):
+                        stripped = t_name.split("__", 1)[-1]
+                        matched = None
+                        for fname in ordered_feats:
+                            if stripped == fname or stripped.startswith(f"{fname}_"):
+                                matched = fname
+                                break
+                        if matched is not None:
+                            grouped[matched] += float(raw_vec[idx_t])
+                    return grouped
+            except Exception:
+                return None
+        return None
 
+    raw_weights = None
+    if hasattr(estimator, "feature_importances_"):
+        raw_weights = np.asarray(estimator.feature_importances_, dtype=float)
     elif hasattr(estimator, "coef_"):
-        raw_coef = estimator.coef_
-        # Linear or logistic regression coefficients
-        if raw_coef.ndim > 1:
-            coef_mag = np.mean(np.abs(raw_coef), axis=0)
-        else:
-            coef_mag = np.abs(raw_coef)
-        if len(coef_mag) == len(feature_names):
+        raw_coef = np.asarray(estimator.coef_, dtype=float)
+        raw_weights = np.mean(np.abs(raw_coef), axis=0) if raw_coef.ndim > 1 else np.abs(raw_coef)
+
+    if raw_weights is not None:
+        mapped = _map_transformed_weights(raw_weights)
+        if mapped is not None:
             has_native = True
-            total_coef = float(np.sum(coef_mag))
-            for i, col in enumerate(feature_names):
-                val = float(coef_mag[i])
-                pct = round((val / total_coef * 100.0), 2) if total_coef > 0 else 0.0
+            total_w = float(sum(mapped.values()))
+            for col in feature_names:
+                val = float(mapped.get(col, 0.0))
+                pct = round((val / total_w * 100.0), 2) if total_w > 0 else 0.0
                 native_importances.append({
                     "feature": col,
                     "importance": round(val, 4),
@@ -237,28 +311,63 @@ def explain_single_prediction(
     pipeline: Any,
     sample_row: pd.Series,
     feature_names: List[str],
-    problem_type: str = "classification"
+    problem_type: str = "classification",
+    X_ref: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
-    Produce local feature attribution for an individual sample record.
+    Produce local feature attribution for an individual sample record via
+    single-feature baseline perturbation sensitivity.
     """
     sample_df = pd.DataFrame([sample_row[feature_names]])
     pred = pipeline.predict(sample_df)[0]
     prob = None
+    base_prob_vec = None
+    pred_class_idx = 0
     if problem_type == "classification" and hasattr(pipeline, "predict_proba"):
         try:
-            prob = [round(float(p), 4) for p in pipeline.predict_proba(sample_df)[0]]
+            base_prob_vec = pipeline.predict_proba(sample_df)[0]
+            prob = [round(float(p), 4) for p in base_prob_vec]
+            classes = list(getattr(pipeline, "classes_", []))
+            if pred in classes:
+                pred_class_idx = classes.index(pred)
+            else:
+                pred_class_idx = int(np.argmax(base_prob_vec))
         except Exception:
             prob = None
 
-    # Estimate local impacts by feature displacement
+    # Compute local perturbation sensitivity vs reference median/mode
     feature_impacts = []
     for col in feature_names:
         val = sample_row.get(col)
+        impact_score = 0.0
+        direction = "neutral"
+        if X_ref is not None and col in X_ref.columns and not X_ref[col].dropna().empty:
+            ref_series = X_ref[col].dropna()
+            baseline_val = float(ref_series.median()) if pd.api.types.is_numeric_dtype(ref_series) else ref_series.mode().iloc[0]
+            perturbed_df = sample_df.copy()
+            perturbed_df.loc[perturbed_df.index[0], col] = baseline_val
+            try:
+                if problem_type == "classification" and base_prob_vec is not None:
+                    p_prob = pipeline.predict_proba(perturbed_df)[0]
+                    delta = float(base_prob_vec[pred_class_idx] - p_prob[pred_class_idx])
+                    impact_score = round(delta, 4)
+                    direction = "increases_confidence" if delta > 0.001 else "decreases_confidence" if delta < -0.001 else "neutral"
+                elif problem_type == "regression":
+                    p_pred = float(pipeline.predict(perturbed_df)[0])
+                    delta = float(pred) - p_pred
+                    impact_score = round(delta, 4)
+                    direction = "increases_prediction" if delta > 0.001 else "decreases_prediction" if delta < -0.001 else "neutral"
+            except Exception:
+                impact_score = 0.0
+
         feature_impacts.append({
             "feature": col,
-            "value": str(val) if val is not None else "None"
+            "value": str(val) if val is not None else "None",
+            "impact_score": impact_score,
+            "direction": direction,
         })
+
+    feature_impacts.sort(key=lambda item: abs(item["impact_score"]), reverse=True)
 
     return {
         "predicted_value": str(pred) if problem_type == "classification" else round(float(pred), 4),
@@ -283,7 +392,7 @@ def build_comparison_table(
         cv_str = f"{cv.get('mean', 0.0):.3f} ± {cv.get('std', 0.0):.3f}" if cv.get("mean") is not None else "N/A"
 
         if problem_type == "classification":
-            rows.append({
+            row_entry: Dict[str, Any] = {
                 "Model": name,
                 "Accuracy": metrics.get("accuracy", 0.0),
                 "F1 Score (Macro)": metrics.get("f1_macro", 0.0),
@@ -291,7 +400,12 @@ def build_comparison_table(
                 "Recall (Macro)": metrics.get("recall_macro", 0.0),
                 "CV Score (Mean ± Std)": cv_str,
                 "Training Time (s)": fit_time
-            })
+            }
+            if "roc_auc" in metrics:
+                row_entry["ROC-AUC"] = metrics["roc_auc"]
+            if "log_loss" in metrics:
+                row_entry["Log Loss"] = metrics["log_loss"]
+            rows.append(row_entry)
         else:
             rows.append({
                 "Model": name,
@@ -326,9 +440,15 @@ def get_best_model_summary(
 
     if problem_type == "classification":
         target_metric = "F1 Score (Macro)" if "F1 Score (Macro)" in comparison_df.columns else "Accuracy"
-        best_row = comparison_df.loc[comparison_df[target_metric].idxmax()]
-        return str(best_row["Model"]), target_metric, float(best_row[target_metric])
+        valid_col = pd.to_numeric(comparison_df[target_metric], errors="coerce").dropna()
+        best_idx = valid_col.idxmax() if not valid_col.empty else comparison_df.index[0]
+        best_row = comparison_df.loc[best_idx]
+        val = pd.to_numeric(best_row[target_metric], errors="coerce")
+        return str(best_row["Model"]), target_metric, float(val) if pd.notna(val) and np.isfinite(val) else 0.0
     else:
         target_metric = "R² Score" if "R² Score" in comparison_df.columns else comparison_df.columns[1]
-        best_row = comparison_df.loc[comparison_df[target_metric].idxmax()]
-        return str(best_row["Model"]), target_metric, float(best_row[target_metric])
+        valid_col = pd.to_numeric(comparison_df[target_metric], errors="coerce").dropna()
+        best_idx = valid_col.idxmax() if not valid_col.empty else comparison_df.index[0]
+        best_row = comparison_df.loc[best_idx]
+        val = pd.to_numeric(best_row[target_metric], errors="coerce")
+        return str(best_row["Model"]), target_metric, float(val) if pd.notna(val) and np.isfinite(val) else 0.0

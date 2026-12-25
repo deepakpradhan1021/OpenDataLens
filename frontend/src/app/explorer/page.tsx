@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import axios from "axios";
 import {
@@ -24,9 +24,10 @@ import {
   FileCode,
   XCircle,
   AlertTriangle,
+  BarChart2,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
-import { api, categorizeApiError } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
 import { CuratedDatasetItem, HFDatasetCard, DatasetPreviewResponse } from "@/lib/types";
 import { RetroDock } from "@/components/retro-dock";
 import { FilterState } from "@/components/retro-filter-drawer";
@@ -37,8 +38,12 @@ import { ContextTip } from "@/components/context-tip";
 export default function ExplorerPage() {
   const [activeTab, setActiveTab] = useState<"curated" | "hf" | "csv">("curated");
   const [curatedList, setCuratedList] = useState<CuratedDatasetItem[]>([]);
+  const [curatedLoading, setCuratedLoading] = useState(true);
+  const [curatedError, setCuratedError] = useState<string | null>(null);
+  const [curatedSearch, setCuratedSearch] = useState("");
   const [hfQuery, setHfQuery] = useState("tabular");
   const [hfResults, setHfResults] = useState<HFDatasetCard[]>([]);
+  const [hfSearched, setHfSearched] = useState(false);
   const [activeDataset, setActiveDataset] = useState<DatasetPreviewResponse | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
 
@@ -46,6 +51,14 @@ export default function ExplorerPage() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Preview table search, sorting & pagination
+  const [previewSearch, setPreviewSearch] = useState("");
+  const [previewSortCol, setPreviewSortCol] = useState<string | null>(null);
+  const [previewSortDir, setPreviewSortDir] = useState<"asc" | "desc">("asc");
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewPageSize, setPreviewPageSize] = useState(10);
+  const previewRef = useRef<HTMLDivElement | null>(null);
 
   // Multi-format Upload & Drag-and-Drop state
   const [isDragging, setIsDragging] = useState(false);
@@ -66,8 +79,26 @@ export default function ExplorerPage() {
     fastBaselinesOnly: false,
   });
 
+  const scrollToPreview = () => {
+    setTimeout(() => {
+      previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 120);
+  };
+
+  const loadCuratedCatalog = () => {
+    setCuratedLoading(true);
+    setCuratedError(null);
+    api.getCuratedDatasets()
+      .then(setCuratedList)
+      .catch((err) => {
+        console.error(err);
+        setCuratedError(categorizeApiError(err).message || "Unable to fetch benchmark catalog. Backend may be waking up or offline.");
+      })
+      .finally(() => setCuratedLoading(false));
+  };
+
   useEffect(() => {
-    api.getCuratedDatasets().then(setCuratedList).catch(console.error);
+    loadCuratedCatalog();
     api.getActiveDataset()
       .then((data) => {
         setActiveDataset(data);
@@ -95,6 +126,14 @@ export default function ExplorerPage() {
           setIsOfflineMode(true);
         }
       });
+
+    const onMutated = () => {
+      api.getActiveDataset()
+        .then((data) => setActiveDataset(data))
+        .catch(() => {});
+    };
+    window.addEventListener("opendatalens_dataset_mutated", onMutated);
+    return () => window.removeEventListener("opendatalens_dataset_mutated", onMutated);
   }, []);
 
   const handleLoadCurated = async (id: string) => {
@@ -104,14 +143,18 @@ export default function ExplorerPage() {
     try {
       const data = await api.loadCuratedDataset(id);
       setActiveDataset(data);
+      setPreviewPage(1);
+      setPreviewSearch("");
+      setPreviewSortCol(null);
       setIsOfflineMode(false);
+      scrollToPreview();
 
       // Fetch and persist full raw CSV in IndexedDB atomically
       try {
         const fullCsv = await api.downloadDatasetCsvText(data.session_id);
         if (typeof fullCsv === "string" && fullCsv.length > 0) {
           await workspaceSync.saveDatasetSnapshotImmediately({
-            workspace_id: data.session_id,
+            workspace_id: getWorkspaceId(),
             metadata: data.metadata,
             columns: data.columns,
             records: data.records,
@@ -164,6 +207,7 @@ export default function ExplorerPage() {
     try {
       const data = await api.searchHFDatasets(q, 9);
       setHfResults(data);
+      setHfSearched(true);
     } catch (err: any) {
       const cat = categorizeApiError(err);
       if (cat.type === "cold_start") {
@@ -183,14 +227,18 @@ export default function ExplorerPage() {
     try {
       const data = await api.loadHFDataset(datasetName, "train", 2000);
       setActiveDataset(data);
+      setPreviewPage(1);
+      setPreviewSearch("");
+      setPreviewSortCol(null);
       setIsOfflineMode(false);
+      scrollToPreview();
 
       // Fetch and persist full raw CSV atomically
       try {
         const fullCsv = await api.downloadDatasetCsvText(data.session_id);
         if (typeof fullCsv === "string" && fullCsv.length > 0) {
           await workspaceSync.saveDatasetSnapshotImmediately({
-            workspace_id: data.session_id,
+            workspace_id: getWorkspaceId(),
             metadata: data.metadata,
             columns: data.columns,
             records: data.records,
@@ -285,13 +333,9 @@ export default function ExplorerPage() {
         controller.signal
       );
 
-      setUploadProgress(100);
-      setUploadStage("Audit complete!");
-      setActiveDataset(data);
-      setIsOfflineMode(false);
       if (rawCsvText) {
         await workspaceSync.saveDatasetSnapshotImmediately({
-          workspace_id: data.session_id,
+          workspace_id: getWorkspaceId(),
           metadata: data.metadata,
           columns: data.columns,
           records: data.records,
@@ -304,7 +348,16 @@ export default function ExplorerPage() {
           is_preview_only: false,
           updated_at: new Date().toISOString(),
         });
-      } else {
+      }
+      setUploadProgress(100);
+      setUploadStage("Audit complete!");
+      setActiveDataset(data);
+      setPreviewPage(1);
+      setPreviewSearch("");
+      setPreviewSortCol(null);
+      setIsOfflineMode(false);
+      scrollToPreview();
+      if (!rawCsvText) {
         // If non-CSV file (e.g. Excel, JSON, PDF), fetch converted CSV from backend to persist full dataset
         try {
           const fullCsv = await api.downloadDatasetCsvText(data.session_id);
@@ -379,16 +432,69 @@ export default function ExplorerPage() {
 
   const handleUploadCSV = handleUploadFile;
 
-  // Filter curated list
-  const filteredCurated = curatedList.filter((item) => {
-    if (filters.task.length > 0 && !filters.task.some((t) => item.task.toLowerCase().includes(t.toLowerCase()))) {
-      return false;
+  // Filter curated list (Search + Task + Domain + Row Bounds + Fast Baselines)
+  const filteredCurated = useMemo(() => {
+    const q = curatedSearch.trim().toLowerCase();
+    return curatedList.filter((item) => {
+      if (q) {
+        const hay = `${item.name} ${item.description} ${item.task} ${item.target || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (filters.task.length > 0 && !filters.task.some((t) => item.task.toLowerCase().includes(t.toLowerCase()))) {
+        return false;
+      }
+      if (filters.domains.length > 0) {
+        const hay = `${item.id} ${item.name} ${item.description}`.toLowerCase();
+        const matchesDomain = filters.domains.some((dom) => {
+          const d = dom.toLowerCase();
+          if (d.includes("health")) return hay.includes("cancer") || hay.includes("diabetes") || hay.includes("disease");
+          if (d.includes("finance")) return hay.includes("housing") || hay.includes("income") || hay.includes("price");
+          if (d.includes("botanical")) return hay.includes("iris") || hay.includes("wine") || hay.includes("flower");
+          if (d.includes("maritime")) return hay.includes("titanic") || hay.includes("passenger");
+          return hay.includes(d);
+        });
+        if (!matchesDomain) return false;
+      }
+      if (item.rows < filters.minRows || item.rows > filters.maxRows) {
+        return false;
+      }
+      if (filters.fastBaselinesOnly && item.rows > 2000) {
+        return false;
+      }
+      return true;
+    });
+  }, [curatedList, curatedSearch, filters]);
+
+  // Filtered, sorted, and paginated preview rows
+  const processedPreviewRecords = useMemo(() => {
+    const rows = activeDataset?.records || [];
+    const q = previewSearch.trim().toLowerCase();
+    let list = q
+      ? rows.filter((row) =>
+          Object.values(row).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q))
+        )
+      : rows;
+    if (previewSortCol) {
+      const col = previewSortCol;
+      const dir = previewSortDir === "asc" ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        const va = a[col];
+        const vb = b[col];
+        if (va === null || va === undefined) return 1;
+        if (vb === null || vb === undefined) return -1;
+        if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+        return String(va).localeCompare(String(vb), undefined, { numeric: true }) * dir;
+      });
     }
-    if (item.rows > filters.maxRows) {
-      return false;
-    }
-    return true;
-  });
+    return list;
+  }, [activeDataset, previewSearch, previewSortCol, previewSortDir]);
+
+  const totalPreviewPages = Math.max(1, Math.ceil(processedPreviewRecords.length / previewPageSize));
+  const safePreviewPage = Math.min(previewPage, totalPreviewPages);
+  const paginatedPreviewRows = useMemo(() => {
+    const start = (safePreviewPage - 1) * previewPageSize;
+    return processedPreviewRecords.slice(start, start + previewPageSize);
+  }, [processedPreviewRecords, safePreviewPage, previewPageSize]);
 
   return (
     <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 lg:p-8 pb-28 sm:pb-32">
@@ -525,7 +631,76 @@ export default function ExplorerPage() {
         {/* TAB 1: CURATED BENCHMARKS */}
         {activeTab === "curated" && (
           <div className="space-y-4">
-            {viewMode === "grid" ? (
+            {curatedLoading ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                  <Ring className="size-3.5 text-emerald-500" />
+                  <span>Loading curated benchmark catalog (initial backend wake-up may take ~30–50s)...</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {[1, 2, 3].map((idx) => (
+                    <div key={idx} className="h-44 rounded-2xl border border-border bg-card/70 animate-pulse p-5 space-y-3">
+                      <div className="h-4 w-24 rounded bg-muted" />
+                      <div className="h-5 w-44 rounded bg-muted" />
+                      <div className="h-8 w-full rounded bg-muted/70" />
+                      <div className="h-4 w-32 rounded bg-muted pt-4" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : filteredCurated.length === 0 ? (
+              <div className="p-8 rounded-2xl border border-border bg-card text-center space-y-2">
+                <p className="text-xs font-medium text-foreground">No curated benchmarks match your active search or filters.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCuratedSearch("");
+                    setFilters({
+                      task: [],
+                      domains: [],
+                      scalers: [],
+                      models: [],
+                      minRows: 0,
+                      maxRows: 50000,
+                      fastBaselinesOnly: false,
+                    });
+                  }}
+                  className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline font-semibold"
+                >
+                  Clear filters
+                </button>
+              </div>
+            ) : null}
+
+            {!curatedLoading && curatedError && curatedList.length === 0 && (
+              <div role="alert" className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-3">
+                <span>{curatedError}</span>
+                <button
+                  type="button"
+                  onClick={loadCuratedCatalog}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 font-semibold shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {/* Curated Search Input */}
+            {!curatedLoading && curatedList.length > 0 && (
+              <div className="relative max-w-md">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  aria-label="Filter curated benchmark datasets"
+                  value={curatedSearch}
+                  onChange={(e) => setCuratedSearch(e.target.value)}
+                  placeholder="Search curated benchmarks by name, task, or target..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-border bg-card text-xs text-foreground placeholder-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                />
+              </div>
+            )}
+
+            {!curatedLoading && filteredCurated.length > 0 && viewMode === "grid" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {filteredCurated.map((item) => {
                   const isCurrentActive = activeDataset?.metadata?.id === item.id;
@@ -578,9 +753,9 @@ export default function ExplorerPage() {
                   );
                 })}
               </div>
-            ) : (
+            ) : !curatedLoading && filteredCurated.length > 0 ? (
               /* List View */
-              <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm">
+              <div className="rounded-2xl border border-border bg-card overflow-x-auto shadow-sm">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase text-[11px] font-mono">
                     <tr>
@@ -623,7 +798,7 @@ export default function ExplorerPage() {
                   </tbody>
                 </table>
               </div>
-            )}
+            ) : null}
           </div>
         )}
 
@@ -668,6 +843,13 @@ export default function ExplorerPage() {
                 ))}
               </div>
             </div>
+
+            {hfSearched && !searching && hfResults.length === 0 && (
+              <div className="p-8 rounded-2xl border border-border bg-card text-center space-y-1.5">
+                <p className="text-xs font-semibold text-foreground">No Hugging Face repositories found for &ldquo;{hfQuery}&rdquo;.</p>
+                <p className="text-[11px] text-muted-foreground">Try another keyword such as tabular, healthcare, finance, or iris.</p>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {hfResults.map((hf) => (
@@ -814,7 +996,7 @@ export default function ExplorerPage() {
 
         {/* ACTIVE DATASET PREVIEW TABLE */}
         {activeDataset ? (
-          <div className="space-y-3">
+          <div ref={previewRef} id="dataset-preview" className="space-y-3 scroll-mt-20">
             <ContextTip
               id="explorer-preview-persistence"
               title="Dataset Preview & Local Persistence"
@@ -839,11 +1021,18 @@ export default function ExplorerPage() {
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground font-mono">
-                  Memory: {activeDataset.memory_mb.toFixed(2)} MB • Source: {activeDataset.metadata?.source?.toUpperCase() || "UPLOAD"}
+                  Memory: {Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB • Source: {activeDataset.metadata?.source?.toUpperCase() || "UPLOAD"}
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href="/visualize"
+                  className="px-3 py-1.5 rounded-lg bg-card hover:bg-muted text-foreground text-xs font-semibold border border-border transition-colors flex items-center space-x-1.5 shadow-sm"
+                >
+                  <BarChart2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Visualize</span>
+                </Link>
                 <Link
                   href="/quality"
                   className="px-3.5 py-1.5 rounded-lg bg-card hover:bg-muted text-foreground text-xs font-semibold border border-border transition-colors flex items-center space-x-1.5 shadow-sm"
@@ -862,25 +1051,79 @@ export default function ExplorerPage() {
               </div>
             </div>
 
+            {/* Preview Search & Page Size Controls */}
+            <div className="px-4 py-2.5 bg-card border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  aria-label="Search preview rows"
+                  value={previewSearch}
+                  onChange={(e) => {
+                    setPreviewSearch(e.target.value);
+                    setPreviewPage(1);
+                  }}
+                  placeholder={`Search across ${activeDataset.records.length.toLocaleString()} loaded preview rows...`}
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-border bg-muted/40 text-xs text-foreground placeholder-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                />
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground">
+                <label htmlFor="preview-page-size">Rows:</label>
+                <select
+                  id="preview-page-size"
+                  value={previewPageSize}
+                  onChange={(e) => {
+                    setPreviewPageSize(Number(e.target.value));
+                    setPreviewPage(1);
+                  }}
+                  className="rounded-lg border border-border bg-muted/50 px-2 py-1 text-foreground text-xs"
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                </select>
+              </div>
+            </div>
+
             {/* Matrix Data Viewer */}
-            <div className="overflow-x-auto max-h-[400px]">
+            <div className="overflow-x-auto max-h-[420px]">
               <table className="w-full text-left text-xs font-mono border-collapse">
                 <thead className="bg-muted/80 sticky top-0 border-b border-border text-foreground">
                   <tr>
                     <th className="p-3 border-r border-border text-muted-foreground text-center w-12">#</th>
-                    {activeDataset.columns.map((col) => (
-                      <th key={col.name} className="p-3 border-r border-border font-medium">
-                        <div className="text-foreground font-semibold">{col.name}</div>
-                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">{col.dtype}</div>
-                      </th>
-                    ))}
+                    {activeDataset.columns.map((col) => {
+                      const isSorted = previewSortCol === col.name;
+                      return (
+                        <th key={col.name} className="p-2.5 border-r border-border font-medium">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isSorted) {
+                                setPreviewSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              } else {
+                                setPreviewSortCol(col.name);
+                                setPreviewSortDir("asc");
+                              }
+                            }}
+                            className="text-left w-full hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                            title={`Sort by ${col.name}`}
+                          >
+                            <div className="text-foreground font-semibold flex items-center gap-1">
+                              <span>{col.name}</span>
+                              {isSorted && <span className="text-[10px] text-emerald-500">{previewSortDir === "asc" ? "▲" : "▼"}</span>}
+                            </div>
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">{col.dtype}</div>
+                          </button>
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border bg-card">
-                  {activeDataset.records.slice(0, 10).map((row, idx) => (
+                  {paginatedPreviewRows.map((row, idx) => (
                     <tr key={idx} className="hover:bg-muted/30">
                       <td className="p-3 border-r border-border text-center text-muted-foreground font-medium">
-                        {idx + 1}
+                        {(safePreviewPage - 1) * previewPageSize + idx + 1}
                       </td>
                       {activeDataset.columns.map((col) => (
                         <td key={col.name} className="p-3 border-r border-border text-foreground">
@@ -897,9 +1140,30 @@ export default function ExplorerPage() {
               </table>
             </div>
 
-            <div className="p-3 bg-muted/30 border-t border-border text-xs font-mono text-muted-foreground flex justify-between">
-              <span>Showing preview sample of first 10 rows</span>
-              <span>Total cells: {(activeDataset.total_rows * activeDataset.total_cols).toLocaleString()}</span>
+            <div className="p-3 bg-muted/30 border-t border-border text-xs font-mono text-muted-foreground flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Showing {processedPreviewRecords.length === 0 ? 0 : (safePreviewPage - 1) * previewPageSize + 1}–{Math.min(safePreviewPage * previewPageSize, processedPreviewRecords.length)} of {processedPreviewRecords.length.toLocaleString()} loaded rows (dataset total: {activeDataset.total_rows.toLocaleString()})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                  disabled={safePreviewPage <= 1}
+                  className="px-2.5 py-1 rounded border border-border bg-card hover:bg-muted disabled:opacity-40 text-foreground"
+                >
+                  Prev
+                </button>
+                <span>Page {safePreviewPage}/{totalPreviewPages}</span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPage((p) => Math.min(totalPreviewPages, p + 1))}
+                  disabled={safePreviewPage >= totalPreviewPages}
+                  className="px-2.5 py-1 rounded border border-border bg-card hover:bg-muted disabled:opacity-40 text-foreground"
+                >
+                  Next
+                </button>
+                <span className="hidden sm:inline">• Total cells: {(activeDataset.total_rows * activeDataset.total_cols).toLocaleString()}</span>
+              </div>
             </div>
           </div>
         </div>

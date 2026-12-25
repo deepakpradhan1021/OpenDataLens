@@ -78,7 +78,7 @@ def _atomic_write_file(file_path: str, data_bytes: bytes):
         raise
 
 
-def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_projects(session_id: Optional[str] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     List saved projects scoped strictly to the calling session / workspace ID.
     Prevents cross-user project enumeration and unauthorized data leakage.
@@ -91,6 +91,7 @@ def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
     if not target_session:
         return []
 
+    q_norm = query.strip().lower() if query and query.strip() else ""
     projects = []
     projects_dir = _get_projects_dir()
     with _lock:
@@ -107,26 +108,31 @@ def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
 
                     # Enforce session ownership filter
                     owner = data.get("owner_session_id")
-                    if owner and owner != target_session:
+                    if not owner or owner != target_session:
                         continue
 
                     # If project was created by a verified session, require verified signature to view
                     if data.get("is_verified_session") and not is_signed:
                         continue
 
+                    p_name = data.get("name", "Untitled Project")
+                    p_desc = data.get("description", "")
+                    p_ds = data.get("dataset_meta", {}).get("name", "Unknown Dataset")
+                    if q_norm and q_norm not in p_name.lower() and q_norm not in p_desc.lower() and q_norm not in p_ds.lower():
+                        continue
+
                     projects.append({
                         "id": data.get("id", proj_id),
-                        "name": data.get("name", "Untitled Project"),
-                        "description": data.get("description", ""),
+                        "name": p_name,
+                        "description": p_desc,
                         "created_at": data.get("created_at"),
                         "updated_at": data.get("updated_at"),
-                        "dataset_name": data.get("dataset_meta", {}).get("name", "Unknown Dataset"),
+                        "dataset_name": p_ds,
                         "total_rows": data.get("dataset_meta", {}).get("total_rows", 0),
                         "total_columns": data.get("dataset_meta", {}).get("total_columns", 0),
                         "clean_steps_count": len(data.get("clean_history", [])),
                         "models_trained_count": len(data.get("model_evaluations", {})),
                         "has_dataset": os.path.exists(os.path.join(projects_dir, f"{proj_id}.parquet")) or os.path.exists(os.path.join(projects_dir, f"{proj_id}.csv")),
-                        "owner_session_id": owner,
                         "is_verified_session": data.get("is_verified_session", False)
                     })
                 except Exception:
@@ -136,10 +142,17 @@ def list_projects(session_id: Optional[str] = None) -> List[Dict[str, Any]]:
     return projects
 
 
-def get_project(project_id: str, session_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Fetch project metadata, validating session ownership if provided."""
+def get_project(project_id: str, session_id: Optional[str] = None, require_owner: bool = True) -> Optional[Dict[str, Any]]:
+    """Fetch project metadata, strictly validating session ownership when require_owner=True."""
     _ensure_dir()
     _validate_project_id(project_id)
+
+    target_session = None
+    is_signed = False
+    if session_id:
+        target_session, is_signed = _resolve_session_ownership_id(session_id)
+    elif require_owner:
+        return None
 
     meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
     if not os.path.exists(meta_path):
@@ -154,8 +167,12 @@ def get_project(project_id: str, session_id: Optional[str] = None) -> Optional[D
 
     # Check ownership
     owner = data.get("owner_session_id")
-    if session_id:
-        target_session, is_signed = _resolve_session_ownership_id(session_id)
+    if require_owner:
+        if not owner or not target_session or owner != target_session:
+            return None
+        if data.get("is_verified_session") and not is_signed:
+            return None
+    elif session_id:
         if owner and owner != target_session:
             return None
         if data.get("is_verified_session") and not is_signed:
@@ -204,6 +221,23 @@ def save_project(
         dataset_meta["total_columns"] = int(len(df.columns))
         dataset_meta["columns"] = list(df.columns)
 
+    raw_ml_meta = session.get("ml_meta", {}) or {}
+    safe_ml_meta = {k: v for k, v in raw_ml_meta.items() if k not in ("X_train", "X_test", "y_test")}
+    raw_action_log = store.get_action_log(session_id)
+    if raw_action_log:
+        clean_history = [
+            {
+                "action": item.get("action_type", "Transformation"),
+                "column": (item.get("params") or {}).get("column") or (item.get("params") or {}).get("columns", "All"),
+                "params": item.get("params") or {},
+                "summary": item.get("summary", ""),
+                "timestamp": datetime.fromtimestamp(item["timestamp"]).isoformat() if isinstance(item.get("timestamp"), (int, float)) else str(item.get("timestamp", "")),
+            }
+            for item in raw_action_log
+        ]
+    else:
+        clean_history = session.get("clean_history") or store.get_history(session_id).get("history", [])
+
     project_payload = {
         "id": pid,
         "owner_session_id": target_session,
@@ -213,9 +247,9 @@ def save_project(
         "created_at": existing.get("created_at") if existing else now_iso,
         "updated_at": now_iso,
         "dataset_meta": dataset_meta,
-        "clean_history": session.get("clean_history") or store.get_history(session_id).get("history", []),
+        "clean_history": clean_history,
         "quality_analysis": session.get("quality_analysis"),
-        "ml_meta": session.get("ml_meta", {}),
+        "ml_meta": safe_ml_meta,
         "model_evaluations": session.get("model_evaluations", {}),
         "ai_history": session.get("ai_history", [])
     }
@@ -341,6 +375,91 @@ def delete_project(project_id: str, session_id: Optional[str] = None) -> bool:
                 except Exception:
                     pass
     return deleted
+
+
+def rename_project(
+    project_id: str,
+    name: str,
+    description: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Rename or update description of an owned saved project atomically."""
+    _ensure_dir()
+    _validate_project_id(project_id)
+    clean_name = name.strip() if name else ""
+    if not clean_name:
+        raise ValueError("Project name cannot be empty.")
+
+    proj = get_project(project_id, session_id=session_id)
+    if not proj:
+        raise ValueError(f"Project '{project_id}' not found or access denied.")
+
+    proj["name"] = clean_name
+    if description is not None:
+        proj["description"] = description.strip()
+    proj["updated_at"] = datetime.now().isoformat()
+
+    meta_path = os.path.join(_get_projects_dir(), f"{project_id}.json")
+    with _lock:
+        _atomic_write_file(meta_path, json.dumps(proj, indent=2, default=str).encode("utf-8"))
+
+    ds_meta = proj.get("dataset_meta", {})
+    return {
+        "id": project_id,
+        "name": proj["name"],
+        "description": proj.get("description", ""),
+        "created_at": proj.get("created_at"),
+        "updated_at": proj["updated_at"],
+        "dataset_name": ds_meta.get("name", "Dataset"),
+        "total_rows": ds_meta.get("total_rows", 0),
+        "total_columns": ds_meta.get("total_columns", 0),
+        "clean_steps_count": len(proj.get("clean_history", [])),
+        "models_trained_count": len(proj.get("model_evaluations", {})),
+    }
+
+
+def duplicate_project(
+    project_id: str,
+    new_name: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Clone an owned saved project (metadata + parquet/csv data) under a new project UUID."""
+    _ensure_dir()
+    _validate_project_id(project_id)
+    src = get_project(project_id, session_id=session_id)
+    if not src:
+        raise ValueError(f"Project '{project_id}' not found or access denied.")
+
+    new_id = str(uuid.uuid4())
+    now_iso = datetime.now().isoformat()
+    cloned = dict(src)
+    cloned["id"] = new_id
+    cloned["name"] = (new_name.strip() if new_name and new_name.strip() else f"{src.get('name', 'Project')} (Copy)")
+    cloned["created_at"] = now_iso
+    cloned["updated_at"] = now_iso
+
+    projects_dir = _get_projects_dir()
+    with _lock:
+        _atomic_write_file(os.path.join(projects_dir, f"{new_id}.json"), json.dumps(cloned, indent=2, default=str).encode("utf-8"))
+        for ext in (".parquet", ".csv"):
+            src_data_path = os.path.join(projects_dir, f"{project_id}{ext}")
+            if os.path.exists(src_data_path):
+                with open(src_data_path, "rb") as fp:
+                    _atomic_write_file(os.path.join(projects_dir, f"{new_id}{ext}"), fp.read())
+
+    ds_meta = cloned.get("dataset_meta", {})
+    return {
+        "id": new_id,
+        "name": cloned["name"],
+        "description": cloned.get("description", ""),
+        "created_at": cloned["created_at"],
+        "updated_at": cloned["updated_at"],
+        "dataset_name": ds_meta.get("name", "Dataset"),
+        "total_rows": ds_meta.get("total_rows", 0),
+        "total_columns": ds_meta.get("total_columns", 0),
+        "clean_steps_count": len(cloned.get("clean_history", [])),
+        "models_trained_count": len(cloned.get("model_evaluations", {})),
+    }
 
 
 def export_project_bundle(project_id: str, session_id: Optional[str] = None) -> bytes:

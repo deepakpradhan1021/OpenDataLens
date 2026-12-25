@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import {
   Sparkles,
   Database,
@@ -47,7 +47,7 @@ export const TOUR_STEPS = [
     title: "Interactive Multi-Chart Studio",
     badge: "Visual Analytics",
     description:
-      "Generate 8 responsive chart architectures (Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, and 2D Correlation Heatmap) with custom aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.",
+      "Generate 9 responsive chart architectures (Bar, Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, and 2D Correlation Heatmap) with custom aggregations (Sum, Mean, Count) and SVG/PNG exports. Works offline on cached records.",
     icon: BarChart2,
     route: "/visualize",
     actionText: "Next",
@@ -83,13 +83,15 @@ export function triggerOpenTour() {
 
 export function OnboardingTour() {
   const router = useRouter();
+  const pathname = usePathname();
   const [isVisible, setIsVisible] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  // Initial check: show if not previously seen
+  // Initial check: show on workspace/analysis routes if not previously seen (skip landing "/" and public "/share/*")
   useEffect(() => {
+    if (pathname === "/" || pathname.startsWith("/share")) return;
     try {
       const seen = localStorage.getItem("opendatalens_tour_seen");
       if (!seen) {
@@ -98,7 +100,7 @@ export function OnboardingTour() {
     } catch {
       // Ignore localStorage errors in private browsing modes
     }
-  }, []);
+  }, [pathname]);
 
   // Listen for manual re-launch requests
   useEffect(() => {
@@ -291,6 +293,7 @@ export function OnboardingTour() {
             ) : (
               <button
                 type="button"
+                data-testid="tour-next-btn"
                 onClick={() => setCurrentStep((prev) => prev + 1)}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center space-x-1.5 shadow-md shadow-emerald-600/30 transition-all active:scale-95"
               >

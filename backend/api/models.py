@@ -83,7 +83,10 @@ class QualityOverview(BaseModel):
     total_cols: int
     total_cells: int
     total_missing_cells: int
+    missing_cells: Optional[int] = None
+    constant_columns: Optional[int] = 0
     completeness_score: float
+    health_score: Optional[float] = None
     duplicate_rows: int
     duplicate_pct: float
     memory_mb: float
@@ -97,6 +100,18 @@ class QualityRecommendation(BaseModel):
     columns: List[str] = []
 
 
+class AutomatedInsightItem(BaseModel):
+    id: str
+    category: str
+    impact_score: float
+    finding: str
+    evidence: str
+    columns: List[str] = []
+    method: str
+    interpretation: str
+    limitation: str
+
+
 class QualityAnalysisResponse(BaseModel):
     overview: QualityOverview
     missing_summary: Dict[str, Any]
@@ -105,6 +120,11 @@ class QualityAnalysisResponse(BaseModel):
     categorical_stats: Dict[str, Any]
     recommendations: List[QualityRecommendation]
     correlation_matrix: Optional[Dict[str, Any]] = None
+    spearman_matrix: Optional[Dict[str, Any]] = None
+    outliers: Dict[str, Any] = {}
+    high_cardinality: Dict[str, Any] = {}
+    categorical_associations: List[Dict[str, Any]] = []
+    automated_insights: List[AutomatedInsightItem] = []
 
 
 # ML Studio Schemas
@@ -125,6 +145,7 @@ class TrainModelsRequest(BaseModel):
     test_size: float = Field(default=0.2, ge=0.05, le=0.5)
     random_state: int = 42
     cv_folds: int = Field(default=5, ge=2, le=10)
+    balanced: bool = False
 
 
 class TrainJobStartResponse(BaseModel):
@@ -132,12 +153,15 @@ class TrainJobStartResponse(BaseModel):
     status: str = "running"
     total_models: int
     message: str
+    warnings: List[str] = []
 
 
 class JobStatusResponse(BaseModel):
     job_id: str
     status: str  # pending, running, completed, failed
     progress: int  # 0 to 100
+    completed_models: List[str] = []
+    total_models: int = 0
     current_model: str
     error: Optional[str] = None
     completed_at: Optional[float] = None
@@ -162,6 +186,7 @@ class ModelComparisonResponse(BaseModel):
     champion: ChampionModelInfo
     scoreboard: List[Dict[str, Any]]
     available_models: List[str]
+    available_model_keys: List[str] = []
 
 
 class ModelDiagnosticsResponse(BaseModel):
@@ -270,6 +295,8 @@ class ChartDataRequest(BaseModel):
     top_n: int = 15
     filter_min: Optional[float] = None
     filter_max: Optional[float] = None
+    filter_keyword: Optional[str] = None
+    color_by: Optional[str] = None
     exclude_nulls: bool = True
 
 
@@ -277,6 +304,7 @@ class ChartDataResponse(BaseModel):
     chart_type: str
     x_col: Optional[str] = None
     y_col: Optional[str] = None
+    series_keys: Optional[List[str]] = None
     data: Any
     insights: Dict[str, Any]
     total_rows: int

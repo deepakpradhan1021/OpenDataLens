@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -19,14 +19,26 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
+import {
+  ResponsiveContainer,
+  ScatterChart,
+  Scatter,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Cell,
+} from "recharts";
 import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
-import { TargetCandidatesResponse, JobStatusResponse } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
+import { TargetCandidatesResponse, JobStatusResponse, ClusterAnalysisResponse } from "@/lib/types";
 import { workspaceSync } from "@/lib/workspace-sync";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
 
+const CLUSTER_COLORS = ["#10B981", "#8B5CF6", "#F59E0B", "#3B82F6", "#EC4899", "#06B6D4", "#EF4444", "#14B8A6"];
+
 const CLASSIFICATION_MODELS = [
+  { id: "dummy_baseline", name: "Dummy Baseline (Majority)", desc: "Zero-skill reference benchmark", default: true },
   { id: "logistic_regression", name: "Logistic Regression", desc: "Linear baseline with L2 penalty", default: true },
   { id: "random_forest", name: "Random Forest Classifier", desc: "Ensemble of 100 decision trees", default: true },
   { id: "gradient_boosting", name: "Gradient Boosting", desc: "Sequential boosting on residual errors", default: true },
@@ -36,6 +48,7 @@ const CLASSIFICATION_MODELS = [
 ];
 
 const REGRESSION_MODELS = [
+  { id: "dummy_baseline", name: "Dummy Baseline (Mean)", desc: "Constant mean baseline reference", default: true },
   { id: "ridge_regression", name: "Ridge Regression", desc: "L2 regularized linear model", default: true },
   { id: "linear_regression", name: "Linear Regression", desc: "Ordinary least squares estimator", default: true },
   { id: "random_forest", name: "Random Forest Regressor", desc: "Bagged trees with mean aggregation", default: true },
@@ -58,6 +71,12 @@ export default function StudioPage() {
   const [testSize, setTestSize] = useState(0.2);
   const [randomSeed, setRandomSeed] = useState(42);
   const [cvFolds, setCvFolds] = useState(5);
+  const [balancedWeights, setBalancedWeights] = useState(false);
+  const [trainWarnings, setTrainWarnings] = useState<string[]>([]);
+  const [clusterCount, setClusterCount] = useState(3);
+  const [clusterLoading, setClusterLoading] = useState(false);
+  const [clusterResult, setClusterResult] = useState<ClusterAnalysisResponse | null>(null);
+  const [clusterError, setClusterError] = useState<string | null>(null);
 
   // Job Polling State
   const [jobId, setJobId] = useState<string | null>(null);
@@ -128,13 +147,23 @@ export default function StudioPage() {
     init();
   }, []);
 
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
   const handleTaskChange = (newTask: "classification" | "regression") => {
     setProblemType(newTask);
     if (!candidates) return;
 
     const validTargets = candidates[newTask];
     if (validTargets.length > 0) {
-      setTargetCol(validTargets[0]);
+      const nextTarget = validTargets[0];
+      setTargetCol(nextTarget);
+      setFeatureCols(candidates.columns.filter((c) => c !== nextTarget));
     }
     const modelList = newTask === "classification" ? CLASSIFICATION_MODELS : REGRESSION_MODELS;
     setSelectedModels(modelList.filter((m) => m.default).map((m) => m.id));
@@ -193,10 +222,13 @@ export default function StudioPage() {
         test_size: testSize,
         random_state: randomSeed,
         cv_folds: cvFolds,
+        balanced: problemType === "classification" ? balancedWeights : false,
       });
 
+      setTrainWarnings(resp.warnings || []);
       setJobId(resp.job_id);
 
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       let consecutivePollErrors = 0;
       const interval = setInterval(async () => {
         try {
@@ -206,26 +238,43 @@ export default function StudioPage() {
 
           if (status.status === "completed") {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
-            workspaceSync.queueAutoSave({
-              model_results: {
-                workspace_id: getWorkspaceId(),
-                problem_type: problemType,
-                target_col: targetCol,
-                feature_cols: featureCols,
-                leaderboard: (status.completed_models || []).map((modelName: string) => ({
-                  model_name: modelName,
-                  metrics: {},
-                  fit_time: 0,
-                })),
-                updated_at: new Date().toISOString(),
-              },
-            });
-            setTimeout(() => {
-              router.push("/comparison");
-            }, 1000);
+            try {
+              const comp = await api.getModelComparison();
+              workspaceSync.queueAutoSave({
+                model_results: {
+                  workspace_id: getWorkspaceId(),
+                  problem_type: comp.problem_type || problemType,
+                  target_col: targetCol,
+                  feature_cols: featureCols,
+                  leaderboard: (comp.scoreboard || []).map((row) => ({
+                    model_name: String(row.Model || "Model"),
+                    metrics: row,
+                    fit_time: Number(row["Training Time (s)"] || 0),
+                  })),
+                  updated_at: new Date().toISOString(),
+                },
+              });
+            } catch {
+              workspaceSync.queueAutoSave({
+                model_results: {
+                  workspace_id: getWorkspaceId(),
+                  problem_type: problemType,
+                  target_col: targetCol,
+                  feature_cols: featureCols,
+                  leaderboard: (status.completed_models || []).map((modelName: string) => ({
+                    model_name: modelName,
+                    metrics: {},
+                    fit_time: 0,
+                  })),
+                  updated_at: new Date().toISOString(),
+                },
+              });
+            }
           } else if (status.status === "failed") {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
             setError(status.error || "Training job encountered an engine error.");
           }
@@ -234,11 +283,13 @@ export default function StudioPage() {
           // Allow transient Render network/compute hiccups before failing
           if (consecutivePollErrors >= 5) {
             clearInterval(interval);
+            pollTimerRef.current = null;
             setIsTraining(false);
             setError("Lost connection to background training worker. Please check the Leaderboard or retry.");
           }
         }
       }, 1000);
+      pollTimerRef.current = interval;
     } catch (trainErr: any) {
       setIsTraining(false);
       const cat = categorizeApiError(trainErr);
@@ -327,7 +378,7 @@ export default function StudioPage() {
           learnMoreText="ML Studio guide"
           variant="emerald"
         >
-          Select a target column to automatically identify classification vs regression. Choose from 6+ Scikit-learn algorithms. All models are trained with strict leak-free K-Fold cross-validation and evaluated across ROC-AUC, F1, Log Loss, RMSE, and R².
+          Select a target column to automatically identify classification vs regression. Choose from 7 Scikit-learn algorithms (including Dummy sanity baselines). All models are trained with strict leak-free K-Fold cross-validation and evaluated across ROC-AUC, F1, Log Loss, RMSE, and R².
         </ContextTip>
 
         {/* Notifications */}
@@ -352,16 +403,20 @@ export default function StudioPage() {
           </div>
         )}
 
-        {/* Real-time Training Progress Console */}
-        {isTraining && jobStatus && (
+        {/* Real-time Training Progress & Completion Console */}
+        {jobStatus && (isTraining || jobStatus.status === "completed") && (
           <div className="rounded-2xl border border-emerald-500/30 bg-card p-5 space-y-3.5 shadow-xl shadow-emerald-950/10">
             <div className="flex items-center justify-between text-xs font-mono font-medium">
               <div className="flex items-center space-x-2 text-foreground">
                 <Terminal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>Background Worker Active (Job {jobId?.slice(0, 8)})</span>
+                <span>
+                  {jobStatus.status === "completed"
+                    ? `Training Complete (Job ${jobId?.slice(0, 8)})`
+                    : `Background Worker Active (Job ${jobId?.slice(0, 8)})`}
+                </span>
               </div>
               <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                {Math.round((jobStatus.progress || 0) * 100)}% Complete
+                {Math.min(100, Math.round((jobStatus.progress || 0) > 1 ? jobStatus.progress : (jobStatus.progress || 0) * 100))}% Complete
               </span>
             </div>
 
@@ -376,10 +431,24 @@ export default function StudioPage() {
               <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
                 <div
                   className="bg-emerald-500 h-full rounded-full transition-all duration-300"
-                  style={{ width: `${Math.round((jobStatus.progress || 0) * 100)}%` }}
+                  style={{ width: `${Math.min(100, Math.round((jobStatus.progress || 0) > 1 ? jobStatus.progress : (jobStatus.progress || 0) * 100))}%` }}
                 />
               </div>
             </div>
+            {jobStatus.status === "completed" && (
+              <div className="flex items-center justify-between pt-2 border-t border-emerald-500/20">
+                <span className="text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+                  All {jobStatus.completed_models?.length || selectedModels.length} models finished training cleanly.
+                </span>
+                <Link
+                  href="/comparison"
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
+                >
+                  <span>View Comparison &amp; XAI</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            )}
 
             {/* Live Console Stream */}
             <div className="p-3.5 rounded-xl bg-muted/60 text-xs font-mono text-foreground space-y-1 max-h-32 overflow-y-auto border border-border">
@@ -452,9 +521,16 @@ export default function StudioPage() {
               <select
                 value={targetCol}
                 onChange={(e) => {
+                  const prevTarget = targetCol;
                   const newTarget = e.target.value;
                   setTargetCol(newTarget);
-                  setFeatureCols((prev) => prev.filter((c) => c !== newTarget));
+                  setFeatureCols((prev) => {
+                    const next = prev.filter((c) => c !== newTarget);
+                    if (prevTarget && prevTarget !== newTarget && !next.includes(prevTarget)) {
+                      next.push(prevTarget);
+                    }
+                    return next;
+                  });
                 }}
                 className="w-full bg-background border border-border rounded-xl p-2.5 text-xs text-foreground focus:outline-none focus:border-emerald-500"
               >
@@ -543,11 +619,26 @@ export default function StudioPage() {
                   ))}
                 </div>
               </div>
+
+              {problemType === "classification" && (
+                <label className="flex items-start space-x-2 pt-2 border-t border-border cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={balancedWeights}
+                    onChange={(e) => setBalancedWeights(e.target.checked)}
+                    className="rounded border-border text-emerald-600 focus:ring-emerald-500 mt-0.5 accent-emerald-600"
+                  />
+                  <span className="text-muted-foreground leading-snug">
+                    <strong className="text-foreground block">Handle Class Imbalance</strong>
+                    Apply <code className="font-mono text-[10px]">class_weight=&quot;balanced&quot;</code> to linear &amp; tree estimators.
+                  </span>
+                </label>
+              )}
             </div>
           </div>
 
           {/* Right Column: Features & Model Selection */}
-          <div className="space-y-6 lg:col-span-2">
+          <div className="min-w-0 space-y-6 lg:col-span-2">
             {/* Features Selection */}
             <div className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm">
               <div className="flex items-center justify-between pb-3 border-b border-border">
@@ -614,10 +705,13 @@ export default function StudioPage() {
                 {currentModels.map((m) => {
                   const isChecked = selectedModels.includes(m.id);
                   return (
-                    <div
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isChecked}
                       key={m.id}
                       onClick={() => toggleModel(m.id)}
-                      className={`p-3.5 rounded-xl border cursor-pointer select-none transition-all flex items-start space-x-3 ${
+                      className={`w-full text-left p-3.5 rounded-xl border cursor-pointer select-none transition-all flex items-start space-x-3 ${
                         isChecked
                           ? "bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/20"
                           : "bg-muted/40 border-border hover:border-border/80"
@@ -634,10 +728,24 @@ export default function StudioPage() {
                         <div className="font-semibold text-xs text-foreground">{m.name}</div>
                         <p className="text-[11px] text-muted-foreground leading-relaxed">{m.desc}</p>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
+
+              {trainWarnings.length > 0 && (
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs space-y-1">
+                  <div className="font-semibold flex items-center space-x-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Pre-Training Guardrail Notices</span>
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    {trainWarnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               <div className="pt-4 border-t border-border flex justify-end">
                 <button
@@ -654,10 +762,117 @@ export default function StudioPage() {
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Floating Command Dock */}
-      <RetroDock />
+        {/* Unsupervised K-Means Clustering & 2D PCA Exploration */}
+        <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+            <div className="flex items-center space-x-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Unsupervised Clustering &amp; 2D PCA Projection</h2>
+                <p className="text-xs text-muted-foreground">Discover natural segments across your selected features using K-Means + Principal Component Analysis</p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-2.5">
+              <label className="text-xs text-muted-foreground flex items-center space-x-1.5">
+                <span>Clusters (k):</span>
+                <select
+                  value={clusterCount}
+                  onChange={(e) => setClusterCount(Number(e.target.value))}
+                  className="bg-background border border-border rounded-lg px-2 py-1 text-xs text-foreground font-mono"
+                >
+                  {[2, 3, 4, 5, 6, 7, 8].map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                disabled={clusterLoading || isOfflineMode || featureCols.length < 2}
+                title={featureCols.length < 2 ? "Select at least 2 input features above to run K-Means + 2D PCA" : "Run unsupervised clustering"}
+                onClick={async () => {
+                  setClusterLoading(true);
+                  setClusterError(null);
+                  try {
+                    const res = await api.runClustering(featureCols, clusterCount, scalerType);
+                    setClusterResult(res);
+                  } catch (err: any) {
+                    setClusterError(categorizeApiError(err).message || "Clustering failed.");
+                  } finally {
+                    setClusterLoading(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+              >
+                {clusterLoading ? "Clustering..." : "Run K-Means + PCA"}
+              </button>
+            </div>
+          </div>
+          {featureCols.length < 2 && (
+            <p className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
+              Select at least 2 input features in Section 4 above to compute 2D PCA clustering.
+            </p>
+          )}
+
+          {clusterError && (
+            <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs">
+              {clusterError}
+            </div>
+          )}
+
+          {clusterResult && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Silhouette Score</div>
+                  <div className="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                    {clusterResult.silhouette_score !== null ? clusterResult.silhouette_score.toFixed(3) : "N/A"}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">PCA Variance (PC1+PC2)</div>
+                  <div className="text-lg font-bold font-mono text-foreground">
+                    {((clusterResult.explained_variance_ratio.reduce((a, b) => a + b, 0)) * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Inertia</div>
+                  <div className="text-lg font-bold font-mono text-foreground">{clusterResult.inertia.toLocaleString()}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 border border-border">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Segment Sizes</div>
+                  <div className="text-[11px] font-mono text-muted-foreground mt-1">
+                    {clusterResult.cluster_sizes.map((cs) => `C${cs.cluster}:${cs.count}`).join(" · ")}
+                  </div>
+                </div>
+              </div>
+
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart margin={{ top: 10, right: 20, left: 0, bottom: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" />
+                    <XAxis dataKey="pc1" type="number" name="PC1" stroke="#71717A" fontSize={11} />
+                    <YAxis dataKey="pc2" type="number" name="PC2" stroke="#71717A" fontSize={11} />
+                    <Tooltip
+                      cursor={{ strokeDasharray: "3 3" }}
+                      contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "8px", fontSize: "12px", color: "hsl(var(--foreground))" }}
+                    />
+                    <Scatter name="Clusters" data={clusterResult.points}>
+                      {clusterResult.points.map((pt, idx) => (
+                        <Cell key={idx} fill={CLUSTER_COLORS[pt.cluster % CLUSTER_COLORS.length]} />
+                      ))}
+                    </Scatter>
+                  </ScatterChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

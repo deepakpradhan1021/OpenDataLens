@@ -57,10 +57,25 @@ export interface QualityOverview {
   total_cols: number;
   total_cells: number;
   total_missing_cells: number;
+  missing_cells?: number;
+  constant_columns?: number;
   completeness_score: number;
+  health_score?: number;
   duplicate_rows: number;
   duplicate_pct: number;
   memory_mb: number;
+}
+
+export interface AutomatedInsightItem {
+  id: string;
+  category: string;
+  impact_score: number;
+  finding: string;
+  evidence: string;
+  columns: string[];
+  method: string;
+  interpretation: string;
+  limitation: string;
 }
 
 export interface QualityRecommendation {
@@ -112,6 +127,18 @@ export interface QualityAnalysisResponse {
     columns: string[];
     values: (number | null)[][];
   };
+  spearman_matrix?: {
+    columns: string[];
+    values: (number | null)[][];
+  };
+  categorical_associations?: Array<{
+    feature_1: string;
+    feature_2: string;
+    cramers_v: number;
+    p_value: number;
+    sample_size: number;
+  }>;
+  automated_insights?: AutomatedInsightItem[];
 }
 
 export interface NumericDistributionBin {
@@ -156,6 +183,7 @@ export interface TrainModelsRequest {
   test_size: number;
   random_state?: number;
   cv_folds?: number;
+  balanced?: boolean;
 }
 
 export interface TrainJobStartResponse {
@@ -163,6 +191,28 @@ export interface TrainJobStartResponse {
   status: string;
   total_models: number;
   message: string;
+  warnings?: string[];
+}
+
+export interface ClusterAnalysisResponse {
+  n_clusters: number;
+  silhouette_score: number | null;
+  inertia: number;
+  explained_variance_ratio: number[];
+  cluster_sizes: Array<{ cluster: number; count: number }>;
+  points: Array<{ index: number; cluster: number; pc1: number; pc2: number }>;
+  total_rows: number;
+}
+
+export interface PredictLiveResponse {
+  model_key: string;
+  problem_type: string;
+  feature_cols: string[];
+  predictions: Array<{
+    row_index: number;
+    prediction: string | number;
+    probabilities?: Record<string, number>;
+  }>;
 }
 
 export interface JobStatusResponse {
@@ -245,6 +295,7 @@ export interface DriftAnalysisResponse {
   drifted_features_count: number;
   warning_features_count: number;
   stable_features_count: number;
+  insufficient_features_count?: number;
   total_features_evaluated: number;
   reference_rows: number;
   target_rows: number;
@@ -296,6 +347,7 @@ export interface CopilotResponse {
   model?: string | null;
   suggested_followups: string[];
   proposed_action?: CopilotProposedAction | null;
+  byok_warning?: string | null;
   metadata_snapshot?: {
     name: string;
     rows: number;
@@ -307,6 +359,7 @@ export interface CopilotResponse {
 export interface CopilotStatusResponse {
   has_openai: boolean;
   has_groq: boolean;
+  has_openrouter?: boolean;
   has_gemini: boolean;
   active_configured_count: number;
   supports_byok: boolean;
@@ -478,6 +531,8 @@ export interface ChartDataRequest {
   top_n?: number;
   filter_min?: number;
   filter_max?: number;
+  filter_keyword?: string;
+  color_by?: string;
   exclude_nulls?: boolean;
 }
 
@@ -524,6 +579,7 @@ export interface ChartDataResponse {
   chart_type: string;
   x_col?: string;
   y_col?: string;
+  series_keys?: string[] | null;
   data: ChartDataItem[] | { columns: string[]; matrix: Record<string, Record<string, number>> };
   insights: ChartDataInsights;
   total_rows: number;

@@ -108,6 +108,7 @@ CURATED_DATASETS = [
 
 # Supported ML Models
 CLASSIFICATION_MODELS = {
+    "dummy_baseline": "Dummy Baseline (Majority Class)",
     "logistic_regression": "Logistic Regression",
     "random_forest": "Random Forest Classifier",
     "gradient_boosting": "Gradient Boosting Classifier",
@@ -117,6 +118,7 @@ CLASSIFICATION_MODELS = {
 }
 
 REGRESSION_MODELS = {
+    "dummy_baseline": "Dummy Baseline (Mean Target)",
     "ridge_regression": "Ridge Regression",
     "linear_regression": "Linear Regression",
     "random_forest": "Random Forest Regressor",
@@ -127,7 +129,7 @@ REGRESSION_MODELS = {
 
 # Evaluation Metric Rules
 CLASSIFICATION_METRICS = [
-    "accuracy", "precision_macro", "recall_macro", "f1_macro", "f1_weighted"
+    "accuracy", "precision_macro", "recall_macro", "f1_macro", "f1_weighted", "roc_auc", "pr_auc", "log_loss"
 ]
 
 REGRESSION_METRICS = [

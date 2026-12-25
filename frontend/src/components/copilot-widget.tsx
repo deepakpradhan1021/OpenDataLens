@@ -24,14 +24,18 @@ import {
   AlertTriangle,
   Play
 } from "lucide-react";
-import { api, categorizeApiError } from "@/lib/api";
+import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
+import { workspaceSync } from "@/lib/workspace-sync";
+import { localDB } from "@/lib/indexeddb";
 import { Ring } from "@/components/loading-ui/ring";
+import { CopilotMarkdown } from "@/components/copilot-markdown";
 import { CopilotProposedAction } from "@/lib/types";
 
 interface Message {
   role: "assistant" | "user";
   content: string;
   providerUsed?: string;
+  byokWarning?: string | null;
   suggestedFollowups?: string[];
   proposedAction?: CopilotProposedAction | null;
   technicalDetails?: Record<string, any> | null;
@@ -46,6 +50,21 @@ export function CopilotWidget() {
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const drawerPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsOpen(false);
+        setTimeout(() => triggerBtnRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen]);
 
   // Privacy & BYOK State (held only in component state, never persisted to disk)
   const [shareSampleRows, setShareSampleRows] = useState(false);
@@ -71,6 +90,44 @@ export function CopilotWidget() {
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    localDB
+      .getAnalysisHistory(getWorkspaceId())
+      .then((hist) => {
+        if (!mounted || !hist?.copilot_history?.length) return;
+        const restored: Message[] = hist.copilot_history.slice(-30).map((item) => ({
+          role: item.role,
+          content: item.content,
+          providerUsed: item.role === "assistant" ? "local_heuristic" : undefined,
+        }));
+        if (restored.length > 0) {
+          setMessages(restored);
+        }
+      })
+      .catch(() => {
+        // Non-blocking IndexedDB restore
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const persistMessagesToLocal = (updated: Message[]) => {
+    const historyPayload = updated.slice(-40).map((m) => ({
+      role: m.role,
+      content: m.content,
+      timestamp: new Date().toISOString(),
+    }));
+    workspaceSync.queueAutoSave({
+      analysis_history: {
+        workspace_id: getWorkspaceId(),
+        copilot_history: historyPayload,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -118,11 +175,16 @@ export function CopilotWidget() {
         role: "assistant",
         content: res.answer,
         providerUsed: res.provider_used,
+        byokWarning: res.byok_warning,
         suggestedFollowups: res.suggested_followups,
         proposedAction: res.proposed_action,
         technicalDetails: res.technical_details,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => {
+        const next = [...prev, assistantMsg];
+        persistMessagesToLocal(next);
+        return next;
+      });
     } catch (err: any) {
       const cat = categorizeApiError(err);
       let errMsg = "An error occurred while contacting the AI Analyst.";
@@ -156,6 +218,32 @@ export function CopilotWidget() {
         prev.map((m, idx) => (idx === msgIdx ? { ...m, executed: true } : m))
       );
 
+      // Sync mutated dataset snapshot into IndexedDB and notify active views
+      try {
+        const [activeDs, rawCsv] = await Promise.all([
+          api.getActiveDataset(),
+          api.downloadDatasetCsvText(),
+        ]);
+        if (activeDs) {
+          await workspaceSync.saveDatasetSnapshotImmediately({
+            workspace_id: getWorkspaceId(),
+            metadata: activeDs.metadata,
+            columns: activeDs.columns,
+            records: activeDs.records,
+            raw_csv: rawCsv,
+            total_rows: activeDs.total_rows,
+            total_cols: activeDs.total_cols,
+            memory_mb: activeDs.memory_mb,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Non-fatal if offline sync snapshot fails
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("opendatalens_dataset_mutated", { detail: res }));
+      }
+
       const confirmMsg: Message = {
         role: "assistant",
         content: `✅ **Operation Approved & Executed Successfully!**\n\n- **Applied Action:** ${res.action}\n- **Updated Dimensions:** ${res.rows} rows x ${res.cols} columns\n- **Safety:** Undo snapshot saved to checkpoint stack.`,
@@ -181,28 +269,36 @@ export function CopilotWidget() {
   };
 
   const handleClearHistory = () => {
-    setMessages([
-      {
-        role: "assistant",
-        content: "Conversation history cleared. How can I assist with your dataset analysis?",
-        providerUsed: "local_heuristic",
-        suggestedFollowups: [
-          "Explain this dataset in simple words",
-          "Which columns contain the most missing values?",
-          "What are the strongest relationships between variables?",
-        ],
+    const welcome: Message = {
+      role: "assistant",
+      content: "Conversation history cleared. How can I assist with your dataset analysis?",
+      providerUsed: "local_heuristic",
+      suggestedFollowups: [
+        "Explain this dataset in simple words",
+        "Which columns contain the most missing values?",
+        "What are the strongest relationships between variables?",
+      ],
+    };
+    setMessages([welcome]);
+    workspaceSync.queueAutoSave({
+      analysis_history: {
+        workspace_id: getWorkspaceId(),
+        copilot_history: [],
+        updated_at: new Date().toISOString(),
       },
-    ]);
+    });
   };
 
   return (
     <>
       {/* Floating Trigger Button */}
       <button
+        ref={triggerBtnRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
         aria-label="Toggle AI Analyst Copilot"
-        className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-50 p-3 sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 flex items-center space-x-2 transition-all active:scale-95 group border border-violet-400/40"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 p-3 sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 flex items-center space-x-2 transition-all active:scale-95 group border border-violet-400/40"
       >
         <Sparkles className="w-4 h-4 animate-pulse group-hover:rotate-12 transition-transform text-violet-200" />
         <span className="hidden sm:inline">AI Copilot</span>
@@ -211,6 +307,9 @@ export function CopilotWidget() {
       {/* Floating Chat Drawer */}
       {isOpen && (
         <div
+          ref={drawerPanelRef}
+          role="dialog"
+          aria-label="OpenDataLens AI Analyst Copilot"
           className={`fixed bottom-24 sm:bottom-20 right-4 sm:right-6 z-50 rounded-2xl border border-violet-500/30 dark:border-violet-500/40 bg-card shadow-2xl shadow-indigo-950/25 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 transition-all ${
             isExpanded
               ? "w-[calc(100vw-2rem)] sm:w-[580px] h-[680px] max-h-[85vh]"
@@ -224,20 +323,20 @@ export function CopilotWidget() {
                 <Bot className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs font-bold text-foreground truncate">
-                    AI Data Analyst Copilot
-                  </span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-mono flex items-center space-x-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-pulse" />
+                <div className="text-xs font-bold text-foreground leading-tight truncate">
+                  AI Data Analyst Copilot
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-mono inline-flex items-center space-x-1 whitespace-nowrap shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500 animate-pulse shrink-0" />
                     <span>Agent Active</span>
                   </span>
+                  {activeDatasetName && (
+                    <span className="text-[10px] text-muted-foreground truncate max-w-[160px]">
+                      • {activeDatasetName}
+                    </span>
+                  )}
                 </div>
-                {activeDatasetName && (
-                  <div className="text-[10px] text-muted-foreground truncate">
-                    Active: {activeDatasetName}
-                  </div>
-                )}
               </div>
             </div>
 
@@ -279,7 +378,11 @@ export function CopilotWidget() {
 
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  setIsOpen(false);
+                  setTimeout(() => triggerBtnRef.current?.focus(), 0);
+                }}
+                aria-label="Close AI Copilot"
                 className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
@@ -331,6 +434,7 @@ export function CopilotWidget() {
                   >
                     <option value="openai">OpenAI</option>
                     <option value="groq">Groq</option>
+                    <option value="openrouter">OpenRouter</option>
                     <option value="gemini">Gemini</option>
                   </select>
                 </div>
@@ -347,7 +451,7 @@ export function CopilotWidget() {
           )}
 
           {/* Messages Body */}
-          <div className="flex-1 p-3.5 overflow-y-auto space-y-3.5 text-xs">
+          <div aria-live="polite" className="flex-1 p-3.5 overflow-y-auto space-y-3.5 text-xs">
             {messages.map((m, idx) => (
               <div
                 key={idx}
@@ -369,7 +473,21 @@ export function CopilotWidget() {
                     </div>
                   )}
 
-                  <div className="whitespace-pre-wrap">{m.content}</div>
+                  {m.byokWarning && (
+                    <div
+                      role="alert"
+                      className="mb-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] flex items-start space-x-1.5"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>{m.byokWarning} — fell back to deterministic analysis.</span>
+                    </div>
+                  )}
+
+                  {m.role === "assistant" ? (
+                    <CopilotMarkdown content={m.content} />
+                  ) : (
+                    <div className="whitespace-pre-wrap">{m.content}</div>
+                  )}
 
                   {/* Proposed Action Card */}
                   {m.proposedAction && !m.executed && (

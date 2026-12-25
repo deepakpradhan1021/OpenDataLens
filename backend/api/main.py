@@ -68,7 +68,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_origin_regex=OPENDATALENS_PREVIEW_REGEX,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=[
         "Content-Type",
         "Authorization",
@@ -84,6 +84,9 @@ app.add_middleware(
 )
 
 UUID_OR_HASH_REGEX = re.compile(r"/[a-f0-9-]{8,}(?=/|$)", re.IGNORECASE)
+SHARE_ROUTE_REGEX = re.compile(r"^(/api/share/)[^/]+(/unlock)?$")
+MODEL_ROUTE_REGEX = re.compile(r"^(/api/(?:evaluation/diagnostics|reports/model)/)[^/]+$")
+CHECKPOINT_ROUTE_REGEX = re.compile(r"^(/api/quality/checkpoints/)[^/]+$")
 
 # Lightweight Performance & Telemetry Instrumentation Middleware
 @app.middleware("http")
@@ -92,9 +95,12 @@ async def telemetry_middleware(request: Request, call_next):
     session_ref = request.headers.get("x-session-id") or request.headers.get("X-Session-ID")
     start_time = time.perf_counter()
 
-    # Route template normalization to prevent cardinality explosion
+    # Route template normalization to prevent cardinality explosion and token leaks
     raw_path = request.url.path
-    route_template = UUID_OR_HASH_REGEX.sub("/{id}", raw_path)
+    route_template = SHARE_ROUTE_REGEX.sub(r"\1{token}\2", raw_path)
+    route_template = MODEL_ROUTE_REGEX.sub(r"\1{model_key}", route_template)
+    route_template = CHECKPOINT_ROUTE_REGEX.sub(r"\1{name}", route_template)
+    route_template = UUID_OR_HASH_REGEX.sub("/{id}", route_template)
 
     try:
         response = await call_next(request)
@@ -147,8 +153,6 @@ async def guest_session_signature_middleware(request: Request, call_next):
         is_valid, _ = verify_session_token(raw_header, strict=True)
         if is_valid:
             response.headers["X-Session-ID"] = raw_header
-        elif is_valid_raw_session_id(raw_header):
-            response.headers["X-Session-ID"] = sign_session_id(raw_header)
     return response
 
 # Security Headers & Defense-in-Depth Middleware (Phase 7.5 Production Hardening)

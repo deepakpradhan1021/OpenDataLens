@@ -22,8 +22,6 @@ import {
 } from "lucide-react";
 import { Ring } from "@/components/loading-ui/ring";
 import { api, subscribeColdStart } from "@/lib/api";
-import { EmptyState } from "@/components/empty-state";
-import { RetroDock } from "@/components/retro-dock";
 
 function formatScore(score: number | null | undefined, metricName?: string, problemType?: string) {
   if (score === null || score === undefined) return "N/A";
@@ -56,9 +54,11 @@ export default function DashboardPage() {
         setActiveDataset(ds);
 
         if (ds) {
-          const q = await api.getQualityAnalysis().catch(() => null);
+          const [q, comp] = await Promise.all([
+            api.getQualityAnalysis().catch(() => null),
+            api.getModelComparison().catch(() => null),
+          ]);
           setQuality(q);
-          const comp = await api.getModelComparison().catch(() => null);
           setComparison(comp);
         }
       } catch (e) {
@@ -161,7 +161,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-muted-foreground font-medium">
-                  Memory: {activeDataset.memory_mb.toFixed(2)} MB
+                  Memory: {Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB
                 </div>
               </div>
 
@@ -176,8 +176,8 @@ export default function DashboardPage() {
                     {activeDataset.total_rows.toLocaleString()} × {activeDataset.total_cols}
                   </div>
                   <div className="text-xs text-muted-foreground font-normal pt-1">
-                    {activeDataset.columns.filter((c: any) => c.dtype.includes("int") || c.dtype.includes("float")).length} numeric,{" "}
-                    {activeDataset.columns.filter((c: any) => !c.dtype.includes("int") && !c.dtype.includes("float")).length} categorical
+                    {(quality?.column_types?.numeric?.length ?? activeDataset.columns.filter((c: any) => c.dtype.includes("int") || c.dtype.includes("float")).length)} numeric,{" "}
+                    {(quality?.column_types?.categorical?.length ?? activeDataset.columns.filter((c: any) => !c.dtype.includes("int") && !c.dtype.includes("float")).length)} categorical
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-medium">
@@ -195,7 +195,7 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <div className="text-xl font-semibold font-mono tracking-tight text-emerald-600 dark:text-emerald-400">
-                    {quality ? `${quality.overview.completeness_score.toFixed(1)}%` : "Pending"}
+                    {quality?.overview?.completeness_score != null ? `${Number(quality.overview.completeness_score).toFixed(1)}%` : "Pending"}
                   </div>
                   <div className="text-xs text-muted-foreground font-normal pt-1">
                     {quality ? `${quality.overview.duplicate_rows} duplicate rows` : "Awaiting audit"}
@@ -393,16 +393,17 @@ export default function DashboardPage() {
                 </span>
               </div>
               <div className="p-3.5 rounded-xl bg-zinc-950 font-mono text-xs text-zinc-300 space-y-1.5 leading-relaxed">
-                <div>[SYSTEM] FastAPI Microservice initialized on port 8000.</div>
-                <div>[WORKSPACE] In-memory session store ready with thread-safe RLock.</div>
-                {activeDataset && (
+                <div>[WORKSPACE] Isolated browser workspace active (IndexedDB sync enabled).</div>
+                {activeDataset ? (
                   <div>
-                    [DATASET] <span className="text-zinc-100 font-semibold">`{activeDataset.metadata.name}`</span> mounted with {activeDataset.total_rows.toLocaleString()} rows and {activeDataset.total_cols} columns.
+                    [DATASET] <span className="text-zinc-100 font-semibold">`{activeDataset.metadata.name}`</span> mounted with {activeDataset.total_rows.toLocaleString()} rows and {activeDataset.total_cols} columns ({Number(activeDataset.memory_mb ?? 0).toFixed(2)} MB).
                   </div>
+                ) : (
+                  <div className="text-zinc-400">[DATASET] Waiting for curated benchmark or file upload in Explorer.</div>
                 )}
-                {quality && (
+                {quality?.overview?.completeness_score != null && (
                   <div className="text-emerald-400">
-                    [QUALITY] Completeness score: {quality.overview.completeness_score.toFixed(1)}% with {quality.overview.duplicate_rows} duplicates detected.
+                    [QUALITY] Completeness score: {Number(quality.overview.completeness_score).toFixed(1)}% with {quality.overview.duplicate_rows} duplicates detected.
                   </div>
                 )}
                 {comparison?.champion && (
@@ -415,9 +416,6 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

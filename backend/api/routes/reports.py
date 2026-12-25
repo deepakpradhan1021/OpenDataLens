@@ -5,11 +5,12 @@ Supports multi-format executive exports: PDF, Excel (.xlsx), HTML, JSON, Markdow
 
 import io
 from typing import Optional, List
-from fastapi import APIRouter, HTTPException, Response, Query
+from fastapi import APIRouter, HTTPException, Response, Query, Header
 from fastapi.responses import StreamingResponse, PlainTextResponse, HTMLResponse
 import pandas as pd
 
 from backend.api.session_store import store
+from backend.api.security import safe_content_disposition
 from core.report_generator import (
     generate_pdf_report,
     generate_html_report,
@@ -17,7 +18,8 @@ from core.report_generator import (
     generate_markdown_report,
     export_model_pipeline_bytes,
     generate_excel_workbook,
-    generate_project_state_json
+    generate_project_state_json,
+    _sanitize_excel_df,
 )
 from core.evaluator import get_best_model_summary
 from core.audit_logger import audit_logger, AuditEventType
@@ -34,7 +36,21 @@ def _get_report_context(session_id: str):
     comp_df = session.get("comparison_df")
     ml_meta = session.get("ml_meta", {})
     problem_type = ml_meta.get("problem_type", "classification")
-    clean_history = session.get("clean_history") or store.get_history(session_id).get("history", [])
+    raw_action_log = store.get_action_log(session_id)
+    if raw_action_log:
+        from datetime import datetime
+        clean_history = [
+            {
+                "action": item.get("action_type", "Transformation"),
+                "column": (item.get("params") or {}).get("column") or (item.get("params") or {}).get("columns", "All"),
+                "params": item.get("params") or {},
+                "summary": item.get("summary", ""),
+                "timestamp": datetime.fromtimestamp(item["timestamp"]).isoformat() if isinstance(item.get("timestamp"), (int, float)) else str(item.get("timestamp", "")),
+            }
+            for item in raw_action_log
+        ]
+    else:
+        clean_history = session.get("clean_history") or store.get_history(session_id).get("history", [])
 
     if not dataset_meta and df is None:
         raise HTTPException(
@@ -83,7 +99,6 @@ def download_pdf_report(
         clean_history=clean_history
     )
     ds_id = dataset_meta.get("id", dataset_meta.get("name", "dataset")).replace(" ", "_")
-    filename = f"OpenDataLens_Report_{ds_id}.pdf"
 
     audit_logger.record_event(
         event_type=AuditEventType.REPORT_GENERATE,
@@ -98,7 +113,7 @@ def download_pdf_report(
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Report", ds_id, ".pdf")}
     )
 
 
@@ -107,12 +122,25 @@ def get_report_preview_data(session_id: str = "default"):
     """
     Returns structured data for the interactive in-browser report preview modal.
     """
+    import math
     df, dataset_meta, quality_summary, eval_dict, best_info, problem_type, clean_history = _get_report_context(session_id)
-    
+
     preview_rows = []
     columns_summary = []
     if df is not None:
-        preview_rows = df.head(15).to_dict(orient="records")
+        for row in df.head(15).to_dict(orient="records"):
+            clean_r = {}
+            for k, v in row.items():
+                if v is None or pd.isna(v):
+                    clean_r[str(k)] = None
+                elif hasattr(v, "item"):
+                    py_v = v.item()
+                    clean_r[str(k)] = None if isinstance(py_v, float) and (math.isnan(py_v) or math.isinf(py_v)) else py_v
+                elif isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    clean_r[str(k)] = None
+                else:
+                    clean_r[str(k)] = v
+            preview_rows.append(clean_r)
         for col in df.columns:
             columns_summary.append({
                 "name": str(col),
@@ -147,12 +175,12 @@ def download_html_report(session_id: str = "default", sections: Optional[str] = 
         clean_history=clean_history,
         sections=sec_list
     )
-    filename = f"OpenDataLens_Report_{dataset_meta.get('id', 'dataset')}.html"
+    ds_id = str(dataset_meta.get("id", "dataset"))
     audit_logger.record_event(
         event_type=AuditEventType.REPORT_GENERATE,
         actor_category="guest_session",
-        action=f"Generated HTML report for dataset '{dataset_meta.get('id', 'dataset')}'",
-        target_resource=dataset_meta.get("id", "dataset"),
+        action=f"Generated HTML report for dataset '{ds_id}'",
+        target_resource=ds_id,
         outcome="success",
         session_id=session_id,
         metadata={"format": "html"},
@@ -160,7 +188,7 @@ def download_html_report(session_id: str = "default", sections: Optional[str] = 
     return Response(
         content=html_content,
         media_type="text/html",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Report", ds_id, ".html")}
     )
 
 
@@ -175,11 +203,11 @@ def download_json_report(session_id: str = "default"):
         problem_type=problem_type,
         clean_history=clean_history
     )
-    filename = f"OpenDataLens_Report_{dataset_meta.get('id', 'dataset')}.json"
+    ds_id = str(dataset_meta.get("id", "dataset"))
     return Response(
         content=json_content,
         media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Report", ds_id, ".json")}
     )
 
 
@@ -194,11 +222,11 @@ def download_markdown_report(session_id: str = "default"):
         problem_type=problem_type,
         clean_history=clean_history
     )
-    filename = f"OpenDataLens_Report_{dataset_meta.get('id', 'dataset')}.md"
+    ds_id = str(dataset_meta.get("id", "dataset"))
     return Response(
         content=md_content,
         media_type="text/markdown",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Report", ds_id, ".md")}
     )
 
 
@@ -234,32 +262,38 @@ def download_model_joblib(model_key: str, session_id: str = "default"):
     }
 
     joblib_bytes = export_model_pipeline_bytes(pipeline, export_meta)
-    filename = f"opendatalens_{model_key}_{dataset_meta.get('id', 'model')}.joblib"
-
     return StreamingResponse(
         io.BytesIO(joblib_bytes),
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("opendatalens", f"{model_key}_{dataset_meta.get('id', 'model')}", ".joblib")}
     )
 
 
-@router.get("/csv")
-@router.get("/dataset-csv")
-def download_dataset_csv(session_id: str = "default"):
+def _export_csv_response(session_id: str, sanitize_formulas: bool) -> StreamingResponse:
     df = store.get_dataset(session_id)
     dataset_meta = store.get_metadata(session_id) or {}
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset to export.")
 
-    csv_data = df.to_csv(index=False).encode("utf-8")
+    export_df = _sanitize_excel_df(df) if sanitize_formulas else df
+    csv_data = export_df.to_csv(index=False).encode("utf-8")
     ds_name = dataset_meta.get("id", dataset_meta.get("name", "dataset")).replace(" ", "_")
-    filename = f"opendatalens_{ds_name}.csv"
 
     return StreamingResponse(
         io.BytesIO(csv_data),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("opendatalens", ds_name, ".csv")}
     )
+
+
+@router.get("/csv")
+def download_dataset_csv(session_id: str = "default"):
+    return _export_csv_response(session_id=session_id, sanitize_formulas=True)
+
+
+@router.get("/dataset-csv")
+def download_raw_dataset_csv(session_id: str = "default"):
+    return _export_csv_response(session_id=session_id, sanitize_formulas=False)
 
 
 @router.get("/excel")
@@ -276,12 +310,11 @@ def download_excel_report(session_id: str = "default"):
         clean_history=clean_history
     )
     ds_id = dataset_meta.get("id", dataset_meta.get("name", "dataset")).replace(" ", "_")
-    filename = f"OpenDataLens_Dossier_{ds_id}.xlsx"
 
     return StreamingResponse(
         io.BytesIO(excel_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Dossier", ds_id, ".xlsx")}
     )
 
 
@@ -290,10 +323,9 @@ def download_project_state(session_id: str = "default"):
     session = store.get_or_create_session(session_id)
     dataset_meta = session.get("metadata") or {}
     json_str = generate_project_state_json(session)
-    filename = f"OpenDataLens_Project_{dataset_meta.get('id', 'workspace')}.json"
 
     return Response(
         content=json_str,
         media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": safe_content_disposition("OpenDataLens_Project", str(dataset_meta.get("id", "workspace")), ".json")}
     )

@@ -60,6 +60,17 @@ def _record_failed_attempt(token: str):
     """Record an invalid password attempt."""
     now = time.time()
     with _lock:
+        if len(_failed_attempts) >= 5000 and token not in _failed_attempts:
+            # Prune expired windows to prevent unbounded growth
+            expired_tokens = [
+                tok for tok, ts_list in _failed_attempts.items()
+                if not ts_list or (now - ts_list[-1]) >= LOCKOUT_WINDOW_SECONDS
+            ]
+            for tok in expired_tokens:
+                del _failed_attempts[tok]
+            if len(_failed_attempts) >= 5000:
+                oldest = next(iter(_failed_attempts))
+                del _failed_attempts[oldest]
         if token not in _failed_attempts:
             _failed_attempts[token] = []
         _failed_attempts[token].append(now)
@@ -93,6 +104,28 @@ def _atomic_write_json(file_path: str, data: Dict[str, Any]):
         json.dump(data, tf, indent=2, default=str)
         temp_name = tf.name
     os.replace(temp_name, file_path)
+
+
+def _sanitize_json_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Replace NaN/Inf floats and numpy scalars with JSON-compliant Python primitives."""
+    import math
+    clean_records: List[Dict[str, Any]] = []
+    for row in records:
+        clean_row: Dict[str, Any] = {}
+        for k, v in row.items():
+            key = str(k)
+            if v is None:
+                clean_row[key] = None
+            else:
+                py_v = v.item() if hasattr(v, "item") else v
+                if isinstance(py_v, float) and (math.isnan(py_v) or math.isinf(py_v)):
+                    clean_row[key] = None
+                elif isinstance(py_v, (int, float, bool, str)):
+                    clean_row[key] = py_v
+                else:
+                    clean_row[key] = str(py_v)
+        clean_records.append(clean_row)
+    return clean_records
 
 
 def create_share_link(
@@ -153,11 +186,11 @@ def create_share_link(
             "timestamp": str(step.get("timestamp", ""))[:19]
         })
 
-    # Build safe preview records (up to 20 rows max, never full raw dataset)
+    # Build safe preview records (up to 20 rows max, sanitized against NaN/Inf)
     preview_records = []
     columns_info = []
     if df is not None:
-        preview_records = df.head(20).to_dict(orient="records")
+        preview_records = _sanitize_json_records(df.head(20).to_dict(orient="records"))
         for col in df.columns:
             columns_info.append({
                 "name": str(col),
@@ -185,7 +218,7 @@ def create_share_link(
             "feature_cols": [str(c) for c in ml_meta.get("feature_cols", [])],
             "leaderboard": leaderboard,
         },
-        "preview_records": preview_records if "preview" in sections else []
+        "preview_records": preview_records if ("preview" in sections or "sample" in sections) else []
     }
 
     from backend.api.security import verify_session_token
@@ -243,9 +276,10 @@ def get_shared_report(token: str, password: Optional[str] = None) -> Dict[str, A
             with open(file_path, "r", encoding="utf-8") as f:
                 record = json.load(f)
     except Exception as e:
+        is_prod = os.getenv("ENVIRONMENT", "production").lower() == "production"
         return {
             "status": "error",
-            "message": f"Failed to load shared report: {str(e)}"
+            "message": "Failed to load shared report." if is_prod else f"Failed to load shared report: {str(e)}"
         }
 
     # Check expiration
@@ -308,18 +342,20 @@ def revoke_share_link(token: str, session_id: Optional[str] = None) -> bool:
         if not os.path.exists(file_path):
             return False
 
-        if session_id:
-            from backend.api.security import verify_session_token
-            _, canonical_session = verify_session_token(session_id, strict=False)
-            target_id = canonical_session or session_id.strip()
-            try:
-                with open(file_path, "r", encoding="utf-8") as fp:
-                    record = json.load(fp)
-                owner = record.get("owner_session_id")
-                if owner and owner != target_id:
+        try:
+            with open(file_path, "r", encoding="utf-8") as fp:
+                record = json.load(fp)
+            owner = record.get("owner_session_id")
+            if owner:
+                if not session_id:
                     return False
-            except Exception:
-                return False
+                from backend.api.security import verify_session_token
+                _, canonical_session = verify_session_token(session_id, strict=False)
+                target_id = canonical_session or session_id.strip()
+                if owner != target_id:
+                    return False
+        except Exception:
+            return False
 
         _clear_failed_attempts(token)
         try:

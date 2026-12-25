@@ -365,8 +365,14 @@ export const api = {
   getActiveDataset: async (sessionId?: string): Promise<DatasetPreviewResponse> => {
     const sid = sessionId || getWorkspaceId();
     const { data } = await apiClient.get("/datasets/active", {
-      params: { session_id: sid },
+      params: { session_id: sid, allow_empty: true },
     });
+    if ((data as any)?.active === false || !data?.columns) {
+      const emptyErr: any = new Error("No active dataset in session.");
+      emptyErr.isEmptyWorkspace = true;
+      emptyErr.response = { status: 404, data: { detail: "No active dataset in session." } };
+      throw emptyErr;
+    }
     return data;
   },
 
@@ -500,6 +506,16 @@ export const api = {
     return data;
   },
 
+  exportCleaningPipeline: async (
+    sessionId?: string
+  ): Promise<{ session_id: string; step_count: number; dataset_name: string; script: string }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.get("/quality/export-pipeline", {
+      params: { session_id: sid },
+    });
+    return data;
+  },
+
   // ML Studio
   getTargetCandidates: async (sessionId?: string): Promise<TargetCandidatesResponse> => {
     const sid = sessionId || getWorkspaceId();
@@ -545,12 +561,48 @@ export const api = {
     return `${API_BASE_URL}/ml/experiments/export?session_id=${sid}`;
   },
 
+  runClustering: async (
+    featureCols: string[],
+    nClusters: number = 3,
+    scalerType: string = "standard",
+    sessionId?: string
+  ) => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post("/ml/cluster", {
+      session_id: sid,
+      feature_cols: featureCols,
+      n_clusters: nClusters,
+      scaler_type: scalerType,
+    });
+    return data;
+  },
+
+  predictWithModel: async (
+    records: Record<string, any>[],
+    modelKey?: string,
+    sessionId?: string
+  ) => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post("/ml/predict", {
+      session_id: sid,
+      model_key: modelKey,
+      records,
+    });
+    return data;
+  },
+
   // Evaluation & Explainability
   getModelComparison: async (sessionId?: string): Promise<ModelComparisonResponse> => {
     const sid = sessionId || getWorkspaceId();
     const { data } = await apiClient.get("/evaluation/comparison", {
-      params: { session_id: sid },
+      params: { session_id: sid, allow_empty: true },
     });
+    if ((data as any)?.has_models === false || !data?.champion) {
+      const emptyErr: any = new Error("No evaluation results found for this session.");
+      emptyErr.isEmptyModels = true;
+      emptyErr.response = { status: 404, data: { detail: "No evaluation results found for this session." } };
+      throw emptyErr;
+    }
     return data;
   },
 
@@ -736,10 +788,63 @@ export const api = {
     return `${API_BASE_URL}/reports/project-state?session_id=${sid}`;
   },
 
+  downloadFileWithAuth: async (urlOrPath: string, fallbackFilename: string): Promise<void> => {
+    const sid = getWorkspaceId();
+    const res = await apiClient.get(urlOrPath, {
+      responseType: "blob",
+      headers: { "X-Session-ID": sid },
+    });
+    const cd = res.headers?.["content-disposition"] || "";
+    const match = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
+    const filename = match && match[1] ? decodeURIComponent(match[1].replace(/"/g, "")) : fallbackFilename;
+    const blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 500);
+  },
+
   // Saved Projects Engine
-  listProjects: async (sessionId?: string): Promise<{ projects: SavedProject[] }> => {
+  listProjects: async (sessionId?: string, query?: string): Promise<{ projects: SavedProject[] }> => {
     const sid = sessionId || getWorkspaceId();
-    const { data } = await apiClient.get(`/projects?session_id=${encodeURIComponent(sid)}`, {
+    const qParam = query && query.trim() ? `&q=${encodeURIComponent(query.trim())}` : "";
+    const { data } = await apiClient.get(`/projects?session_id=${encodeURIComponent(sid)}${qParam}`, {
+      headers: { "X-Session-ID": sid },
+    });
+    return data;
+  },
+
+  renameProject: async (
+    projectId: string,
+    name: string,
+    description?: string,
+    sessionId?: string
+  ): Promise<{ status: string; project: SavedProject }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.patch(`/projects/${projectId}`, {
+      name,
+      description,
+      session_id: sid,
+    }, {
+      headers: { "X-Session-ID": sid },
+    });
+    return data;
+  },
+
+  duplicateProject: async (
+    projectId: string,
+    name?: string,
+    sessionId?: string
+  ): Promise<{ status: string; project: SavedProject }> => {
+    const sid = sessionId || getWorkspaceId();
+    const { data } = await apiClient.post(`/projects/${projectId}/duplicate`, {
+      name,
+      session_id: sid,
+    }, {
       headers: { "X-Session-ID": sid },
     });
     return data;

@@ -49,8 +49,8 @@ import {
 import { Ring } from "@/components/loading-ui/ring";
 import { api, categorizeApiError, getWorkspaceId } from "@/lib/api";
 import { DatasetPreviewResponse, ChartDataResponse, ChartDataInsights, ChartDataItem } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
+import { localDB } from "@/lib/indexeddb";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
 
@@ -67,7 +67,7 @@ const PALETTE = [
   "#6366F1", // Indigo
 ];
 
-type ChartType = "bar" | "line" | "area" | "scatter" | "pie" | "donut" | "histogram" | "heatmap";
+type ChartType = "bar" | "line" | "area" | "scatter" | "pie" | "donut" | "histogram" | "heatmap" | "boxplot";
 type AggregationType = "sum" | "mean" | "count" | "min" | "max";
 
 interface CustomChartTooltipProps {
@@ -148,12 +148,24 @@ export default function VisualizePage() {
   // Server-computed Chart Engine State
   const [serverChartLoading, setServerChartLoading] = useState<boolean>(false);
   const [serverChartResponse, setServerChartResponse] = useState<ChartDataResponse | null>(null);
+  const [colorByCol, setColorByCol] = useState<string>("");
+  const [savedPresets, setSavedPresets] = useState<Array<Record<string, any>>>([]);
 
   // Filters & Customization
   const [excludeNulls, setExcludeNulls] = useState<boolean>(true);
   const [filterKeyword, setFilterKeyword] = useState<string>("");
   const [minThreshold, setMinThreshold] = useState<string>("");
+  const [debouncedFilterKeyword, setDebouncedFilterKeyword] = useState<string>("");
+  const [debouncedMinThreshold, setDebouncedMinThreshold] = useState<string>("");
   const [showGrid, setShowGrid] = useState<boolean>(true);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedFilterKeyword(filterKeyword);
+      setDebouncedMinThreshold(minThreshold);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [filterKeyword, minThreshold]);
   const [showLegend, setShowLegend] = useState<boolean>(true);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
@@ -297,6 +309,18 @@ export default function VisualizePage() {
     return rows;
   }, [dataset, xAxisCol, yAxisCol, excludeNulls, filterKeyword, minThreshold]);
 
+  // Load saved visualization presets from IndexedDB
+  useEffect(() => {
+    localDB
+      .getVisualizations(getWorkspaceId())
+      .then((viz) => {
+        if (viz?.saved_presets && Array.isArray(viz.saved_presets)) {
+          setSavedPresets(viz.saved_presets);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Synchronize with Pandas Backend Chart Engine
   useEffect(() => {
     let cancelled = false;
@@ -304,8 +328,9 @@ export default function VisualizePage() {
     async function fetchServerChart() {
       if (!dataset || !xAxisCol) return;
       setServerChartLoading(true);
+      setServerChartResponse(null);
       try {
-        const thresh = minThreshold.trim() && !isNaN(Number(minThreshold)) ? Number(minThreshold) : undefined;
+        const thresh = debouncedMinThreshold.trim() && !isNaN(Number(debouncedMinThreshold)) ? Number(debouncedMinThreshold) : undefined;
         const resp = await api.getChartData({
           chart_type: chartType,
           x_col: xAxisCol,
@@ -316,27 +341,31 @@ export default function VisualizePage() {
           sort_by: sortBy,
           top_n: topN,
           filter_min: thresh,
+          filter_keyword: debouncedFilterKeyword.trim() || undefined,
+          color_by: chartType === "bar" && colorByCol ? colorByCol : undefined,
           exclude_nulls: excludeNulls,
         });
         if (!cancelled) {
           setServerChartResponse(resp);
-          workspaceSync.queueAutoSave({
-            visualizations: {
-              workspace_id: getWorkspaceId(),
-              active_chart_type: chartType,
-              x_axis_col: xAxisCol,
-              y_axis_col: yAxisCol || "",
-              aggregation: aggregation,
-              bins: bins,
-              bin_numeric: binNumeric,
-              sort_by: sortBy,
-              top_n: topN,
-              saved_presets: [],
-              updated_at: new Date().toISOString(),
-            },
-          });
+            workspaceSync.queueAutoSave({
+              visualizations: {
+                workspace_id: getWorkspaceId(),
+                active_chart_type: chartType,
+                x_axis_col: xAxisCol,
+                y_axis_col: yAxisCol || "",
+                aggregation: aggregation,
+                bins: bins,
+                bin_numeric: binNumeric,
+                sort_by: sortBy,
+                top_n: topN,
+                updated_at: new Date().toISOString(),
+              } as any,
+            });
         }
       } catch (err) {
+        if (!cancelled) {
+          setServerChartResponse(null);
+        }
         console.warn("Server chart calculation failed, using client-side fallback", err);
       } finally {
         if (!cancelled) {
@@ -361,9 +390,9 @@ export default function VisualizePage() {
     binNumeric,
     sortBy,
     excludeNulls,
-    minThreshold,
-    showGrid,
-    showLegend,
+    debouncedMinThreshold,
+    debouncedFilterKeyword,
+    colorByCol,
   ]);
 
   // Aggregated Chart Data Computation (Client Fallback)
@@ -492,6 +521,56 @@ export default function VisualizePage() {
       return binnedResult;
     }
 
+    // 1b. Boxplot quartile summary (Client Offline Fallback)
+    if (chartType === "boxplot") {
+      const computeStats = (vals: number[], label: string) => {
+        const sorted = [...vals].sort((a, b) => a - b);
+        const q = (p: number) => {
+          if (sorted.length === 1) return sorted[0];
+          const pos = (sorted.length - 1) * p;
+          const lo = Math.floor(pos);
+          const hi = Math.ceil(pos);
+          return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+        };
+        return {
+          name: label,
+          min: Number(sorted[0].toFixed(3)),
+          q25: Number(q(0.25).toFixed(3)),
+          median: Number(q(0.5).toFixed(3)),
+          q75: Number(q(0.75).toFixed(3)),
+          max: Number(sorted[sorted.length - 1].toFixed(3)),
+          value: Number(q(0.5).toFixed(3)),
+          count: sorted.length,
+        };
+      };
+
+      const valCol =
+        yAxisCol && numericalColumns.includes(yAxisCol)
+          ? yAxisCol
+          : numericalColumns.includes(xAxisCol)
+          ? xAxisCol
+          : numericalColumns[0];
+      if (!valCol) return [];
+
+      if (yAxisCol && valCol === yAxisCol && !numericalColumns.includes(xAxisCol)) {
+        const grouped: Record<string, number[]> = {};
+        rows.forEach((r) => {
+          const v = Number(r[valCol]);
+          if (!isNaN(v) && isFinite(v)) {
+            const k = String(r[xAxisCol] ?? "Unknown");
+            (grouped[k] ||= []).push(v);
+          }
+        });
+        return Object.entries(grouped)
+          .filter(([, arr]) => arr.length > 0)
+          .sort((a, b) => b[1].length - a[1].length)
+          .slice(0, topN)
+          .map(([k, arr]) => computeStats(arr, k));
+      }
+      const nums = rows.map((r) => Number(r[valCol])).filter((v) => !isNaN(v) && isFinite(v));
+      return nums.length > 0 ? [computeStats(nums, valCol)] : [];
+    }
+
     // 4. Categorical / Discrete Grouped Aggregation (Bar, Line, Area, Pie, Donut)
     const groups: { [key: string]: number[] } = {};
     rows.forEach((r) => {
@@ -602,7 +681,7 @@ export default function VisualizePage() {
     if (
       serverChartResponse &&
       serverChartResponse.chart_type === chartType &&
-      serverChartResponse.x_col === xAxisCol &&
+      (!serverChartResponse.x_col || serverChartResponse.x_col === xAxisCol) &&
       Array.isArray(serverChartResponse.data)
     ) {
       return serverChartResponse.data as any[];
@@ -642,7 +721,7 @@ export default function VisualizePage() {
     if (
       serverChartResponse &&
       serverChartResponse.chart_type === chartType &&
-      serverChartResponse.x_col === xAxisCol
+      (!serverChartResponse.x_col || serverChartResponse.x_col === xAxisCol || chartType === "heatmap")
     ) {
       return serverChartResponse.insights;
     }
@@ -721,7 +800,41 @@ export default function VisualizePage() {
   }, [dataset, categoricalColumns, numericalColumns]);
 
   // Chart Export Handlers (SVG and PNG)
+  const handleSaveCurrentPreset = () => {
+    const newPreset = {
+      id: `preset_${Date.now()}`,
+      label: `${chartType.toUpperCase()}: ${xAxisCol}${yAxisCol ? ` / ${yAxisCol}` : ""}`,
+      type: chartType,
+      x: xAxisCol,
+      y: yAxisCol,
+      agg: aggregation,
+    };
+    const nextPresets = [newPreset, ...savedPresets.filter((p) => p.label !== newPreset.label)].slice(0, 6);
+    setSavedPresets(nextPresets);
+    workspaceSync.queueAutoSave({
+      visualizations: {
+        workspace_id: getWorkspaceId(),
+        active_chart_type: chartType,
+        x_axis_col: xAxisCol,
+        y_axis_col: yAxisCol || "",
+        aggregation,
+        bins,
+        bin_numeric: binNumeric,
+        sort_by: sortBy,
+        top_n: topN,
+        saved_presets: nextPresets,
+        updated_at: new Date().toISOString(),
+      },
+    });
+    setExportNotice("Saved chart preset locally to IndexedDB.");
+    setTimeout(() => setExportNotice(null), 3000);
+  };
+
   const handleExportSVG = () => {
+    if (chartType === "heatmap") {
+      setExportNotice("Heatmap renders as an HTML matrix grid; select Bar, Scatter, or Line chart to export SVG.");
+      return;
+    }
     const svg = chartContainerRef.current?.querySelector("svg");
     if (!svg) {
       setExportNotice("Could not find SVG chart element to export.");
@@ -741,6 +854,10 @@ export default function VisualizePage() {
   };
 
   const handleExportPNG = () => {
+    if (chartType === "heatmap") {
+      setExportNotice("Heatmap renders as an HTML matrix grid; use Reports PDF/HTML export or select a Recharts plot for PNG.");
+      return;
+    }
     const svg = chartContainerRef.current?.querySelector("svg");
     if (!svg) {
       setExportNotice("Could not find SVG chart element to export.");
@@ -758,7 +875,8 @@ export default function VisualizePage() {
       canvas.height = (svg.clientHeight || 500) * 2;
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        ctx.fillStyle = "#ffffff";
+        const isDark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+        ctx.fillStyle = isDark ? "#0f172a" : "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const pngUrl = canvas.toDataURL("image/png");
@@ -827,7 +945,7 @@ export default function VisualizePage() {
               <span>Interactive Multi-Chart Studio</span>
             </h1>
             <p className="text-xs text-muted-foreground">
-              Synthesize 7+ chart architectures, histograms, correlation heatmaps, and high-res vector exports from {dataset.metadata.name} ({dataset.total_rows.toLocaleString()} rows).
+              Synthesize 9 chart architectures (bars, box plots, histograms, correlation heatmaps) and high-res vector exports from {dataset.metadata.name} ({dataset.total_rows.toLocaleString()} rows).
             </p>
           </div>
 
@@ -877,7 +995,7 @@ export default function VisualizePage() {
           learnMoreText="Visualization guide"
           variant="emerald"
         >
-          Select from 7+ chart types or review distribution histograms. Choose categorical axes for grouping and numerical columns for value plotting. All charts render entirely client-side and can be exported as publication-ready PNG or SVG files without internet access.
+          Select from 9 chart types including grouped bars, box plots, continuous histograms, and correlation heatmaps. Server-side Pandas aggregations power full-dataset calculations online, with automatic offline browser fallback and local PNG/SVG export.
         </ContextTip>
 
         {/* Export Notification Toast */}
@@ -925,7 +1043,7 @@ export default function VisualizePage() {
 
         {/* Smart Recommendations Bar */}
         {presets.length > 0 && (
-          <div className="flex items-center space-x-2 overflow-x-auto pb-1 text-xs">
+          <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
             <span className="font-mono text-muted-foreground flex items-center space-x-1 shrink-0">
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
               <span>Smart Presets:</span>
@@ -948,6 +1066,27 @@ export default function VisualizePage() {
                 {p.label}
               </button>
             ))}
+            {savedPresets.map((sp: any) => (
+              <button
+                key={sp.id || sp.label}
+                onClick={() => {
+                  setChartType(sp.type);
+                  if (sp.x) setXAxisCol(sp.x);
+                  setYAxisCol(sp.y || "");
+                  if (sp.agg) setAggregation(sp.agg);
+                }}
+                className="px-2.5 py-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium transition-colors shrink-0"
+              >
+                ★ {sp.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleSaveCurrentPreset}
+              className="px-2.5 py-1 rounded-full border border-dashed border-border hover:border-emerald-500 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors shrink-0"
+            >
+              + Save View
+            </button>
           </div>
         )}
 
@@ -967,6 +1106,7 @@ export default function VisualizePage() {
                   { id: "donut", name: "Donut", icon: CircleDot },
                   { id: "pie", name: "Pie", icon: PieChartIcon },
                   { id: "histogram", name: "Histogram", icon: Activity },
+                  { id: "boxplot", name: "Box Plot", icon: Layers },
                   { id: "heatmap", name: "Heatmap", icon: Grid3X3 },
                 ].map((item) => {
                   const Icon = item.icon;
@@ -1036,6 +1176,27 @@ export default function VisualizePage() {
                           {c}
                         </option>
                       ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Optional Group / Color By for Bar */}
+                {chartType === "bar" && categoricalColumns.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] text-muted-foreground font-medium">Group / Color By (Optional)</label>
+                    <select
+                      value={colorByCol}
+                      onChange={(e) => setColorByCol(e.target.value)}
+                      className="w-full bg-background border border-border rounded-xl p-2.5 text-xs text-foreground focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="">None (Single Series)</option>
+                      {categoricalColumns
+                        .filter((c) => c !== xAxisCol)
+                        .map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 )}
@@ -1206,7 +1367,7 @@ export default function VisualizePage() {
           </div>
 
           {/* Chart Display Canvas */}
-          <div className="lg:col-span-3 space-y-6">
+          <div className="lg:col-span-3 min-w-0 space-y-6">
             <div className="p-6 rounded-2xl border border-border bg-card space-y-5 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
                 <div>
@@ -1315,8 +1476,8 @@ export default function VisualizePage() {
                       Dataset requires at least 2 numeric columns for correlation heatmap.
                     </div>
                   ) : (
-                    <div className="h-full overflow-auto flex flex-col items-center justify-center p-2">
-                      <div className="inline-block border border-border rounded-xl overflow-hidden shadow-sm">
+                    <div className="h-full w-full overflow-auto p-2">
+                      <div className="inline-block min-w-max mx-auto border border-border rounded-xl overflow-hidden shadow-sm">
                         <table className="text-xs font-mono border-collapse">
                           <thead>
                             <tr className="bg-muted">
@@ -1383,24 +1544,55 @@ export default function VisualizePage() {
                     Select valid axes dimensions to render chart
                   </div>
                 ) : (
+                  <div
+                    className="w-full h-full"
+                    role="img"
+                    aria-label={`${chartType} chart visualization${xAxisCol ? ` of ${xAxisCol}` : ""}${yAxisCol ? ` by ${yAxisCol}` : ""}`}
+                  >
                   <ResponsiveContainer width="100%" height="100%">
-                    {chartType === "bar" || chartType === "histogram" ? (
+                    {chartType === "boxplot" ? (
+                      <BarChart data={activeChartData} margin={{ top: 10, right: 20, left: 0, bottom: 40 }}>
+                        {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />}
+                        <XAxis dataKey="name" stroke="#71717A" fontSize={11} interval={0} angle={-20} textAnchor="end" />
+                        <YAxis stroke="#71717A" fontSize={11} domain={["auto", "auto"]} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "10px", fontSize: "12px", color: "hsl(var(--foreground))" }}
+                          formatter={(val: any, name: any) => [Number(val).toFixed(3), String(name)]}
+                        />
+                        {showLegend && <Legend verticalAlign="top" height={30} />}
+                        <Bar dataKey="q25" name="Q1 (25th)" fill="#06B6D4" radius={[2, 2, 0, 0]} />
+                        <Bar dataKey="median" name="Median (50th)" fill="#10B981" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="q75" name="Q3 (75th)" fill="#8B5CF6" radius={[2, 2, 0, 0]} />
+                      </BarChart>
+                    ) : chartType === "bar" || chartType === "histogram" ? (
                       <BarChart data={activeChartData} margin={{ top: 10, right: 20, left: 0, bottom: 40 }}>
                         {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="opacity-10" vertical={false} />}
                         <XAxis dataKey="name" stroke="#71717A" fontSize={11} interval={0} angle={-25} textAnchor="end" />
                         <YAxis stroke="#71717A" fontSize={11} domain={[0, "auto"]} />
                         <Tooltip content={<CustomChartTooltip xAxisCol={xAxisCol} yAxisCol={yAxisCol} chartType={chartType} aggregation={aggregation} />} />
                         {showLegend && <Legend verticalAlign="top" height={30} />}
-                        <Bar
-                          dataKey="value"
-                          name={chartType === "histogram" ? "Observation Frequency" : yAxisCol || "Count"}
-                          fill="#10B981"
-                          radius={[4, 4, 0, 0]}
-                        >
-                          {activeChartData.map((_, index) => (
-                            <Cell key={`cell-${index}`} fill={PALETTE[index % PALETTE.length]} />
-                          ))}
-                        </Bar>
+                        {chartType === "bar" && serverChartResponse?.series_keys && serverChartResponse.series_keys.length > 0 ? (
+                          serverChartResponse.series_keys.map((sk, sIdx) => (
+                            <Bar
+                              key={sk}
+                              dataKey={sk}
+                              name={sk}
+                              fill={PALETTE[sIdx % PALETTE.length]}
+                              radius={[4, 4, 0, 0]}
+                            />
+                          ))
+                        ) : (
+                          <Bar
+                            dataKey="value"
+                            name={chartType === "histogram" ? "Observation Frequency" : yAxisCol || "Count"}
+                            fill="#10B981"
+                            radius={[4, 4, 0, 0]}
+                          >
+                            {activeChartData.map((_, index) => (
+                              <Cell key={`cell-${index}`} fill={PALETTE[index % PALETTE.length]} />
+                            ))}
+                          </Bar>
+                        )}
                       </BarChart>
                     ) : chartType === "line" ? (
                       <LineChart data={activeChartData} margin={{ top: 10, right: 20, left: 0, bottom: 40 }}>
@@ -1475,6 +1667,7 @@ export default function VisualizePage() {
                       </PieChart>
                     )}
                   </ResponsiveContainer>
+                  </div>
                 )}
               </div>
 
@@ -1485,34 +1678,54 @@ export default function VisualizePage() {
                     <span className="font-semibold text-foreground">Underlying Aggregation Table</span>
                     <span className="font-mono text-muted-foreground">{activeChartData.length} records</span>
                   </div>
-                  <div className="max-h-48 overflow-y-auto rounded-xl border border-border">
+                  <div className="max-h-48 overflow-auto rounded-xl border border-border">
                     <table className="w-full text-left text-xs font-mono">
                       <thead className="bg-muted text-muted-foreground uppercase text-[10px]">
                         <tr>
                           <th className="p-2.5">
                             {chartType === "histogram" ? "Bin Range" : `Category (${xAxisCol})`}
                           </th>
-                          <th className="p-2.5 text-right">
-                            {chartType === "histogram" ? "Frequency Count" : `Value (${aggregation.toUpperCase()})`}
-                          </th>
+                          {chartType === "boxplot" ? (
+                            <>
+                              <th className="p-2.5 text-right">Min</th>
+                              <th className="p-2.5 text-right">Q1</th>
+                              <th className="p-2.5 text-right">Median</th>
+                              <th className="p-2.5 text-right">Q3</th>
+                              <th className="p-2.5 text-right">Max</th>
+                            </>
+                          ) : (
+                            <th className="p-2.5 text-right">
+                              {chartType === "histogram" ? "Frequency Count" : `Value (${aggregation.toUpperCase()})`}
+                            </th>
+                          )}
                           <th className="p-2.5 text-right">Observation Count</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
-                        {activeChartData.map((row) => (
+                        {activeChartData.map((row, rIdx) => (
                           <tr
-                            key={row.name}
+                            key={`${row.name || "row"}-${rIdx}`}
                             className="hover:bg-muted/40"
                             data-testid="aggregation-row"
                             data-category={row.name}
-                            data-value={row.value}
-                            data-count={row.count}
+                            data-value={row.value ?? row.y ?? 0}
+                            data-count={row.count ?? 1}
                           >
                             <td className="p-2.5 font-semibold text-foreground truncate max-w-xs">{row.name}</td>
-                            <td className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
-                              {row.value.toLocaleString()}
-                            </td>
-                            <td className="p-2.5 text-right text-muted-foreground">{row.count}</td>
+                            {chartType === "boxplot" ? (
+                              <>
+                                <td className="p-2.5 text-right text-muted-foreground">{row.min ?? "-"}</td>
+                                <td className="p-2.5 text-right text-muted-foreground">{row.q25 ?? "-"}</td>
+                                <td className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400">{row.median ?? row.value ?? "-"}</td>
+                                <td className="p-2.5 text-right text-muted-foreground">{row.q75 ?? "-"}</td>
+                                <td className="p-2.5 text-right text-muted-foreground">{row.max ?? "-"}</td>
+                              </>
+                            ) : (
+                              <td className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
+                                {(row.value ?? row.y ?? 0).toLocaleString()}
+                              </td>
+                            )}
+                            <td className="p-2.5 text-right text-muted-foreground">{row.count ?? 1}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1524,9 +1737,6 @@ export default function VisualizePage() {
           </div>
         </div>
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }

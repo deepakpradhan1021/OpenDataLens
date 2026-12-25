@@ -37,6 +37,8 @@ import {
   Check,
   RotateCcw,
   Bot,
+  Download,
+  Lightbulb,
 } from "lucide-react";
 import {
   BarChart,
@@ -57,10 +59,11 @@ import {
   PreviewCleanResponse,
   NamedCheckpointItem,
 } from "@/lib/types";
-import { RetroDock } from "@/components/retro-dock";
 import { workspaceSync } from "@/lib/workspace-sync";
+import { localDB } from "@/lib/indexeddb";
 import { loadActiveWorkspace } from "@/lib/workspace-restore";
 import { ContextTip } from "@/components/context-tip";
+import { CopilotMarkdown } from "@/components/copilot-markdown";
 
 export default function QualityPage() {
   const [quality, setQuality] = useState<QualityAnalysisResponse | null>(null);
@@ -80,7 +83,20 @@ export default function QualityPage() {
 
   // Interactive Cleaning Studio State
   const [activeCleanTool, setActiveCleanTool] = useState<
-    "impute" | "duplicates" | "type" | "outliers" | "sort" | "normalize" | "drop" | "filter"
+    | "impute"
+    | "duplicates"
+    | "type"
+    | "outliers"
+    | "sort"
+    | "normalize"
+    | "drop"
+    | "filter"
+    | "rename"
+    | "text"
+    | "rare"
+    | "log"
+    | "missing_flag"
+    | "date_parts"
   >("impute");
   const [cleaningLoading, setCleaningLoading] = useState(false);
   const [cleaningStatus, setCleaningStatus] = useState<string | null>(null);
@@ -116,6 +132,14 @@ export default function QualityPage() {
   const [filterCol, setFilterCol] = useState("");
   const [filterOperator, setFilterOperator] = useState("==");
   const [filterVal, setFilterVal] = useState("");
+
+  const [renameNewName, setRenameNewName] = useState("");
+  const [textCase, setTextCase] = useState<"lower" | "upper" | "title" | "none">("lower");
+  const [rareMinPct, setRareMinPct] = useState(0.05);
+  const [rareOtherLabel, setRareOtherLabel] = useState("Other");
+  const [logBase, setLogBase] = useState<"log1p" | "log10">("log1p");
+  const [datePartsSelection, setDatePartsSelection] = useState<string[]>(["year", "month", "dayofweek"]);
+  const [pipelineExporting, setPipelineExporting] = useState(false);
 
   // Dry-run preview state
   const [previewData, setPreviewData] = useState<PreviewCleanResponse | null>(null);
@@ -217,18 +241,19 @@ export default function QualityPage() {
       setQuality(q);
       setIsOfflineMode(false);
       const cols = Object.keys(q.missing_summary);
+      const numCols = q.column_types?.numeric || [];
       if (cols.length > 0) {
         setSelectedCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
-        setImputeCol((prev) => prev || cols[0]);
-        setTypeCol((prev) => prev || cols[0]);
-        setOutlierCol((prev) => prev || q.column_types.numeric[0] || cols[0]);
-        setSortCol((prev) => prev || cols[0]);
-        setNormalizeCol((prev) => prev || q.column_types.numeric[0] || cols[0]);
-        setDropCol((prev) => prev || cols[0]);
-        setFilterCol((prev) => prev || cols[0]);
+        setImputeCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setTypeCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setOutlierCol((prev) => (prev && numCols.includes(prev) ? prev : (numCols[0] || cols[0])));
+        setSortCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setNormalizeCol((prev) => (prev && numCols.includes(prev) ? prev : (numCols[0] || cols[0])));
+        setDropCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
+        setFilterCol((prev) => (prev && cols.includes(prev) ? prev : cols[0]));
       }
-      refreshHistory();
-      refreshCheckpoints();
+      await refreshHistory();
+      await refreshCheckpoints();
 
       workspaceSync.queueAutoSave({
         analysis_history: {
@@ -283,6 +308,8 @@ export default function QualityPage() {
               overview: {
                 total_rows: restored.dataset.total_rows || 0,
                 total_cols: cols.length,
+                total_cells: totalCells,
+                total_missing_cells: totalMissing,
                 missing_cells: totalMissing,
                 missing_pct: totalCells > 0 ? (totalMissing / totalCells) * 100 : 0,
                 duplicate_rows: 0,
@@ -325,6 +352,14 @@ export default function QualityPage() {
     fetchQuality();
   }, [fetchQuality]);
 
+  useEffect(() => {
+    const onDatasetMutated = () => {
+      fetchQuality();
+    };
+    window.addEventListener("opendatalens_dataset_mutated", onDatasetMutated);
+    return () => window.removeEventListener("opendatalens_dataset_mutated", onDatasetMutated);
+  }, [fetchQuality]);
+
   const fetchColumnDistribution = (colName: string) => {
     if (!colName) return;
     setDistLoading(true);
@@ -347,7 +382,7 @@ export default function QualityPage() {
     if (selectedCol) {
       fetchColumnDistribution(selectedCol);
     }
-  }, [selectedCol]);
+  }, [selectedCol, quality]);
 
   const syncCommittedDataset = async (maxRetries: number = 2): Promise<boolean> => {
     let lastError: any = null;
@@ -552,10 +587,12 @@ export default function QualityPage() {
     try {
       const res = await api.queryCopilot(qText);
       setCopilotResponse(res);
+      const existingHistory = (await localDB.getAnalysisHistory(getWorkspaceId()).catch(() => null))?.copilot_history || [];
       workspaceSync.queueAutoSave({
         analysis_history: {
           workspace_id: getWorkspaceId(),
           copilot_history: [
+            ...existingHistory.slice(-36),
             {
               role: "user",
               content: qText,
@@ -680,7 +717,7 @@ export default function QualityPage() {
             </p>
           </div>
 
-          <div className="flex items-center space-x-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {/* Undo / Redo / History / Checkpoints Toolbar */}
             <div className="flex items-center p-1 rounded-xl bg-card border border-border shadow-sm space-x-1">
               <button
@@ -733,17 +770,17 @@ export default function QualityPage() {
               <div className="w-[1px] h-4 bg-border mx-1" />
               <button
                 onClick={() => setShowCheckpointModal(true)}
-                className="flex items-center space-x-1 px-2 py-1 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors"
+                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
                 title="Save current state as a named checkpoint"
               >
-                <BookmarkCheck className="w-3.5 h-3.5" />
+                <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Save State</span>
               </button>
             </div>
 
             <Link
               href="/studio"
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shadow-sm shadow-emerald-600/30 transition-all active:scale-95"
+              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shadow-sm shadow-emerald-600/30 transition-all active:scale-95 whitespace-nowrap"
             >
               <Cpu className="w-3.5 h-3.5" />
               <span>Proceed to ML Studio</span>
@@ -843,12 +880,41 @@ export default function QualityPage() {
                   <span>Named Checkpoints ({checkpoints.length}/5)</span>
                 </button>
               </div>
-              <button
-                onClick={() => setShowHistoryModal(false)}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Close
-              </button>
+              <div className="flex items-center space-x-3">
+                {activeHistoryTab === "history" && historyItems.length > 0 && (
+                  <button
+                    onClick={async () => {
+                      setPipelineExporting(true);
+                      try {
+                        const res = await api.exportCleaningPipeline();
+                        const blob = new Blob([res.script], { type: "text/x-python;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "cleaning_pipeline.py";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        setCleaningStatus("Exported reproducible Python cleaning pipeline (.py).");
+                      } catch (err: any) {
+                        setCleaningError(categorizeApiError(err).message || "Failed to export cleaning script.");
+                      } finally {
+                        setPipelineExporting(false);
+                      }
+                    }}
+                    disabled={pipelineExporting}
+                    className="px-2.5 py-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium flex items-center space-x-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {pipelineExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                    <span>Export Python (.py)</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowHistoryModal(false)}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Close
+                </button>
+              </div>
             </div>
 
             {activeHistoryTab === "history" ? (
@@ -924,7 +990,7 @@ export default function QualityPage() {
         {/* Offline / Cached State Notification Banner */}
         {isOfflineMode && (
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between animate-in fade-in">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <span>
                 <strong>Offline / Local Mode:</strong> Quality metrics restored from browser storage. Data cleaning mutations and AI Copilot require an active backend connection.
@@ -995,7 +1061,7 @@ export default function QualityPage() {
         {/* INTERACTIVE DATA CLEANING STUDIO */}
         <div className="rounded-2xl border border-border bg-card p-6 space-y-5 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <Wand2 className="w-4 h-4" />
               </div>
@@ -1016,10 +1082,20 @@ export default function QualityPage() {
                 { id: "normalize", label: "Normalize" },
                 { id: "drop", label: "Drop Column" },
                 { id: "filter", label: "Filter Rows" },
+                { id: "rename", label: "Rename Col" },
+                { id: "text", label: "Text Prep" },
+                { id: "rare", label: "Group Rare" },
+                { id: "log", label: "Log Scale" },
+                { id: "missing_flag", label: "Missing Flag" },
+                { id: "date_parts", label: "Date Parts" },
               ].map((t) => (
                 <button
                   key={t.id}
-                  onClick={() => setActiveCleanTool(t.id as any)}
+                  onClick={() => {
+                    setActiveCleanTool(t.id as any);
+                    setPreviewData(null);
+                    setPendingAction(null);
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                     activeCleanTool === t.id
                       ? "bg-emerald-600 text-white shadow-sm"
@@ -1410,6 +1486,11 @@ export default function QualityPage() {
             {activeCleanTool === "normalize" && (
               <div className="space-y-3">
                 <div className="text-xs font-medium text-foreground">Normalize / Standardize Numeric Feature</div>
+                {numericColumns.length === 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200">
+                    No numeric columns detected in the active dataset. Convert a column to numeric first to apply scaling.
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
                   <div>
                     <label className="text-[11px] text-muted-foreground block mb-1">Numeric Column</label>
@@ -1568,6 +1649,308 @@ export default function QualityPage() {
                 </div>
               </div>
             )}
+
+            {activeCleanTool === "rename" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Rename Feature Column</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Current Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">New Column Name</label>
+                    <input
+                      type="text"
+                      value={renameNewName}
+                      onChange={(e) => setRenameNewName(e.target.value)}
+                      placeholder="e.g. customer_segment"
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("rename_column", { old_name: typeCol, new_name: renameNewName })}
+                    disabled={previewLoading || cleaningLoading || !renameNewName.trim()}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Rename</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("rename_column", { old_name: typeCol, new_name: renameNewName })}
+                    disabled={cleaningLoading || !renameNewName.trim()}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Rename
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "text" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Normalize Text Whitespace & Casing</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Target Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Case Normalization</label>
+                    <select
+                      value={textCase}
+                      onChange={(e) => setTextCase(e.target.value as any)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value="lower">lowercase (trim & collapse spaces)</option>
+                      <option value="upper">UPPERCASE (trim & collapse spaces)</option>
+                      <option value="title">Title Case (trim & collapse spaces)</option>
+                      <option value="none">Trim & collapse spaces only</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("normalize_text", { column: typeCol, case: textCase, trim_whitespace: true, collapse_spaces: true })}
+                    disabled={previewLoading || cleaningLoading}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Text Prep</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("normalize_text", { column: typeCol, case: textCase, trim_whitespace: true, collapse_spaces: true })}
+                    disabled={cleaningLoading}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Text Prep
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "rare" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Group Rare Categories into Shared Bucket</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Categorical Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Min Frequency Threshold</label>
+                    <select
+                      value={rareMinPct}
+                      onChange={(e) => setRareMinPct(Number(e.target.value))}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value={0.01}>&lt; 1% share</option>
+                      <option value={0.05}>&lt; 5% share</option>
+                      <option value={0.1}>&lt; 10% share</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Bucket Label</label>
+                    <input
+                      type="text"
+                      value={rareOtherLabel}
+                      onChange={(e) => setRareOtherLabel(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("group_rare_categories", { column: typeCol, min_freq_pct: rareMinPct, other_label: rareOtherLabel || "Other" })}
+                    disabled={previewLoading || cleaningLoading}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Grouping</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("group_rare_categories", { column: typeCol, min_freq_pct: rareMinPct, other_label: rareOtherLabel || "Other" })}
+                    disabled={cleaningLoading}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Group Rare Categories
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "log" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Logarithmic Scale Transform (Reduce Right Skew)</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Numeric Column</label>
+                    <select
+                      value={normalizeCol}
+                      onChange={(e) => setNormalizeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {numericColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Transform Function</label>
+                    <select
+                      value={logBase}
+                      onChange={(e) => setLogBase(e.target.value as any)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      <option value="log1p">log1p(x) — allows zero (&gt;= 0)</option>
+                      <option value="log10">log10(x) — strictly positive (&gt; 0)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("log_transform", { column: normalizeCol, base: logBase })}
+                    disabled={previewLoading || cleaningLoading || !normalizeCol}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Log Scale</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("log_transform", { column: normalizeCol, base: logBase })}
+                    disabled={cleaningLoading || !normalizeCol}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Apply Log Transform
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "missing_flag" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Add Binary Missingness Indicator Column</div>
+                <p className="text-[11px] text-muted-foreground">Preserves missingness signal before imputing nulls.</p>
+                <div className="max-w-xs">
+                  <label className="text-[11px] text-muted-foreground block mb-1">Source Column</label>
+                  <select
+                    value={imputeCol}
+                    onChange={(e) => setImputeCol(e.target.value)}
+                    className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                  >
+                    {allColumns.map((col) => (
+                      <option key={col} value={col}>{col} ({quality.missing_summary[col]?.missing_count || 0} nulls)</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("add_missing_indicator", { column: imputeCol })}
+                    disabled={previewLoading || cleaningLoading || !imputeCol}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Indicator</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("add_missing_indicator", { column: imputeCol })}
+                    disabled={cleaningLoading || !imputeCol}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Create Indicator
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeCleanTool === "date_parts" && (
+              <div className="space-y-3">
+                <div className="text-xs font-medium text-foreground">Extract Calendar Features from Date/Time Column</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Datetime Column</label>
+                    <select
+                      value={typeCol}
+                      onChange={(e) => setTypeCol(e.target.value)}
+                      className="w-full bg-card border border-border rounded-lg text-xs p-2 text-foreground"
+                    >
+                      {allColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-muted-foreground block mb-1">Parts to Extract</label>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {["year", "month", "day", "dayofweek", "hour"].map((p) => {
+                        const checked = datePartsSelection.includes(p);
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() =>
+                              setDatePartsSelection((prev) =>
+                                prev.includes(p) ? prev.filter((item) => item !== p) : [...prev, p]
+                              )
+                            }
+                            className={`px-2 py-1 rounded text-[11px] font-mono border ${
+                              checked
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-card text-muted-foreground border-border"
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 pt-1">
+                  <button
+                    onClick={() => handlePreviewCleanAction("extract_datetime_parts", { column: typeCol, parts: datePartsSelection })}
+                    disabled={previewLoading || cleaningLoading || datePartsSelection.length === 0}
+                    className="px-3.5 py-2 rounded-lg bg-card border border-border hover:bg-muted text-foreground text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Preview Date Features</span>
+                  </button>
+                  <button
+                    onClick={() => handleApplyCleanAction("extract_datetime_parts", { column: typeCol, parts: datePartsSelection })}
+                    disabled={cleaningLoading || datePartsSelection.length === 0}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Extract Date Parts
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Dry-Run Before / After Preview Diff Banner */}
@@ -1632,6 +2015,57 @@ export default function QualityPage() {
                 </div>
               )}
 
+              {previewData.sample_before && previewData.sample_after && (previewData.sample_before.length > 0 || previewData.sample_after.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] font-mono">
+                  <div className="p-2.5 rounded-lg bg-card border border-border overflow-x-auto space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-muted-foreground">Sample Before ({previewData.sample_before.length} rows)</div>
+                    <table className="w-full text-left border-collapse text-[10px]">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          {Object.keys(previewData.sample_before[0] || {}).slice(0, 5).map((k) => (
+                            <th key={k} className="py-1 pr-2 font-semibold truncate max-w-[90px]">{k}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.sample_before.slice(0, 4).map((r, ri) => (
+                          <tr key={ri} className="border-b border-border/40 last:border-0">
+                            {Object.keys(previewData.sample_before![0] || {}).slice(0, 5).map((k) => (
+                              <td key={k} className="py-1 pr-2 truncate max-w-[90px]">
+                                {r[k] === null || r[k] === undefined ? <span className="italic text-rose-500">NULL</span> : String(r[k])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-card border border-emerald-500/30 overflow-x-auto space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400">Sample After ({previewData.sample_after.length} rows)</div>
+                    <table className="w-full text-left border-collapse text-[10px]">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          {Object.keys(previewData.sample_after[0] || {}).slice(0, 5).map((k) => (
+                            <th key={k} className="py-1 pr-2 font-semibold truncate max-w-[90px]">{k}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.sample_after.slice(0, 4).map((r, ri) => (
+                          <tr key={ri} className="border-b border-border/40 last:border-0">
+                            {Object.keys(previewData.sample_after![0] || {}).slice(0, 5).map((k) => (
+                              <td key={k} className="py-1 pr-2 truncate max-w-[90px]">
+                                {r[k] === null || r[k] === undefined ? <span className="italic text-rose-500">NULL</span> : String(r[k])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-end space-x-2 pt-1">
                 <button
                   type="button"
@@ -1684,7 +2118,7 @@ export default function QualityPage() {
         {/* AI DATASET COPILOT ASSISTANT (VIOLET/INDICO IDENTITY) */}
         <div className="rounded-2xl border border-violet-500/30 dark:border-violet-500/40 bg-gradient-to-r from-violet-500/5 via-indigo-500/5 to-card p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-violet-600 to-indigo-600 text-white flex items-center justify-center font-bold shadow-sm shadow-violet-500/20">
                 <Sparkles className="w-4 h-4 text-violet-200" />
               </div>
@@ -1758,12 +2192,63 @@ export default function QualityPage() {
                 <Bot className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                 <span>Copilot Analysis ({copilotResponse.intent})</span>
               </div>
-              <div className="whitespace-pre-line leading-relaxed text-foreground font-sans text-xs">
-                {copilotResponse.answer}
+              {copilotResponse.byok_warning && (
+                <div role="alert" className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px]">
+                  {copilotResponse.byok_warning}
+                </div>
+              )}
+              <div className="text-foreground font-sans text-xs">
+                <CopilotMarkdown content={copilotResponse.answer} />
               </div>
             </div>
           )}
         </div>
+
+        {/* Automated Insights (Ranked & Evidence-Backed) */}
+        {(quality.automated_insights?.length ?? 0) > 0 && (
+          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm" data-testid="automated-insights-panel">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border">
+              <div className="flex items-center space-x-2">
+                <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="font-semibold text-sm text-foreground font-sans">
+                  Automated Statistical Insights ({quality.automated_insights?.length})
+                </h3>
+              </div>
+              <span className="text-xs text-muted-foreground font-mono">
+                Ranked by analytical impact • Correlation ≠ causation
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {quality.automated_insights!.map((ins) => (
+                <div key={ins.id} className="p-4 rounded-xl border border-border bg-muted/25 space-y-2 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-foreground leading-snug">{ins.finding}</span>
+                    <span className="shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 uppercase">
+                      {ins.category}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-emerald-500/5 border border-emerald-500/15 rounded-lg px-2.5 py-1.5">
+                    Evidence: {ins.evidence} ({ins.method})
+                  </div>
+                  <p className="text-muted-foreground leading-relaxed">{ins.interpretation}</p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300/90 italic">
+                    Limitation: {ins.limitation}
+                  </p>
+                  {ins.columns.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {ins.columns.map((c) => (
+                        <span key={c} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-card border border-border text-muted-foreground">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Automated Recommendations */}
         {quality.recommendations.length > 0 && (
@@ -1844,33 +2329,33 @@ export default function QualityPage() {
         {/* Charts Section */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Missing Values Chart */}
-          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="min-w-0 rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-semibold text-sm text-foreground">Missing Values Ratio by Feature (%)</h3>
               <span className="text-xs font-mono text-muted-foreground">Threshold: 0% Ideal</span>
             </div>
 
-            <div className="h-64 w-full">
+            <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={missingChartData}>
+                <BarChart data={missingChartData} margin={{ top: 10, right: 16, left: 24, bottom: 48 }}>
                   <CartesianGrid strokeDasharray="2 2" stroke="currentColor" className="opacity-10" vertical={false} />
                   <XAxis
                     dataKey="name"
                     stroke="currentColor"
                     className="text-muted-foreground"
                     fontSize={11}
-                    interval={0}
+                    interval="preserveStartEnd"
                     angle={-20}
                     textAnchor="end"
                   />
                   <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} domain={[0, 100]} unit="%" />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "var(--background)",
-                      border: "1px solid var(--border)",
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
                       borderRadius: "8px",
                       fontSize: "12px",
-                      color: "var(--foreground)",
+                      color: "hsl(var(--foreground))",
                     }}
                   />
                   <Bar dataKey="missingPct" fill="#10B981">
@@ -1887,7 +2372,7 @@ export default function QualityPage() {
           </div>
 
           {/* Feature Distribution Inspector */}
-          <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
+          <div className="min-w-0 rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-semibold text-sm text-foreground">Feature Distribution Inspector</h3>
               <select
@@ -1930,15 +2415,15 @@ export default function QualityPage() {
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={distData.categories || []}>
                       <CartesianGrid strokeDasharray="2 2" stroke="currentColor" className="opacity-10" vertical={false} />
-                      <XAxis dataKey="category" stroke="currentColor" className="text-muted-foreground" fontSize={10} interval={0} angle={-15} textAnchor="end" />
+                      <XAxis dataKey="category" stroke="currentColor" className="text-muted-foreground" fontSize={10} interval="preserveStartEnd" angle={-15} textAnchor="end" />
                       <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "var(--background)",
-                          border: "1px solid var(--border)",
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
                           borderRadius: "8px",
                           fontSize: "12px",
-                          color: "var(--foreground)",
+                          color: "hsl(var(--foreground))",
                         }}
                       />
                       <Bar dataKey="count" fill="#10B981" />
@@ -1971,11 +2456,11 @@ export default function QualityPage() {
                       <YAxis stroke="currentColor" className="text-muted-foreground" fontSize={11} />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "var(--background)",
-                          border: "1px solid var(--border)",
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
                           borderRadius: "8px",
                           fontSize: "12px",
-                          color: "var(--foreground)",
+                          color: "hsl(var(--foreground))",
                         }}
                       />
                       <Bar dataKey="count" fill="#10B981" />
@@ -2010,9 +2495,6 @@ export default function QualityPage() {
           </div>
         </div>
       </div>
-
-      {/* Floating Command Dock */}
-      <RetroDock />
     </div>
   );
 }
