@@ -220,10 +220,10 @@ export function Navigation() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/85 backdrop-blur-xl transition-all duration-200">
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-4 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-1.5 md:gap-2">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-4 md:px-4 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-1.5 md:gap-2">
         {/* Left Section: Brand Logo & Beta */}
-        <div className="flex items-center gap-2 group shrink-0">
-          <Link href="/" className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2 group shrink-0 min-w-0">
+          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 flex items-center justify-center shadow-sm shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200 shrink-0">
               <Layers className="w-4 h-4 text-white" />
             </div>

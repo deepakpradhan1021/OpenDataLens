@@ -203,7 +203,7 @@ npx playwright test tests/disaster-recovery.spec.ts --project=chromium --project
 # Phase 9 full 12-journey product completion & mobile overflow suite (2 tests Chromium; 2 tests mobile-chrome)
 npx playwright test tests/phase9-full-journey.spec.ts --project=chromium --project=mobile-chrome
 
-# Live production user journey verification against deployed URLs (3 tests)
+# Live production user journey verification against deployed URLs (4 tests)
 npx playwright test tests/live-audit.spec.ts --project=chromium
 ```
 
@@ -211,10 +211,10 @@ npx playwright test tests/live-audit.spec.ts --project=chromium
 ```bash
 cd frontend
 npm audit --omit=dev  # 0 production vulnerabilities
-npm audit             # 0 total vulnerabilities (Next.js 16.5.2, React 19.3.1, PostCSS 8.5.35)
+npm audit             # 0 total vulnerabilities (Next.js 16.5.2, React 19.3.1, axios 1.23.0, PostCSS 8.5.35)
 npm run lint          # ESLint 9 flat config: 0 warnings, 0 errors
 npx tsc --noEmit      # 0 TypeScript type errors
-npm run build         # All 12 app routes compiled cleanly with Next.js 16.5.2 Turbopack
+npm run build         # All 16 app, sitemap, robots, icon & OG routes compiled cleanly with Next.js 16.5.2 Turbopack
 ```
 
 ---
@@ -231,7 +231,7 @@ OpenDataLens uses native `IndexedDB` (`OpenDataLensDB`) for client-side storage:
 
 ## 8. Technical Disclosures & Known Limitations
 
-- **Render Free-Tier Spin-Up & Ephemeral Disk:** The live backend on Render's free tier sleeps after 15 minutes of inactivity (30–50s cold start) and uses an ephemeral container filesystem (`ephemeral_container`) unless a Render Persistent Disk is attached and verified via restart testing. Always download signed `.odlbkp.zip` backups and client IndexedDB JSON bundles off-host.
+- **Render Free-Tier Spin-Up & Ephemeral Disk:** The live backend on Render's free tier sleeps after 15 minutes of inactivity (typical cold start 30–90s while booting Scikit-Learn/Pandas; <1s once warm) and uses an ephemeral container filesystem (`ephemeral_container`) unless a Render Persistent Disk is attached and verified via restart testing. Always download signed `.odlbkp.zip` backups and client IndexedDB JSON / `.odl` bundles off-host.
 - **Manual On-Demand Backups (Opt-In Off-Site Encryption Ready):** Automated scheduled backups remain disabled by default (`scheduled_backups_enabled: false`). A zero-trust encrypted off-site workflow ([`.github/workflows/offsite-backup.yml`](.github/workflows/offsite-backup.yml)) supports confirmed manual `workflow_dispatch` runs (`CONFIRM` + `OFFSITE_S3_REGION`) while scheduled runs stay inert until `ENABLE_OFFSITE_BACKUP=true` and private S3/R2 + `age` secrets are configured.
 - **On-Demand Drift Detection:** The Data Drift engine is an on-demand audit tool for comparing static partitions or uploaded files; it is not a real-time streaming daemon.
 - **Collinear Features & Permutation Importance:** Permutation importance measures marginal drop in validation score. In datasets with highly correlated features, predictive weight may be shared between redundant columns.
@@ -249,6 +249,9 @@ For troubleshooting steps, maintenance checklists, and disaster recovery runbook
   - Box Plot & grouped `color_by` charts, multi-format drift comparison, PDF/HTML embedded Matplotlib chart reports, and formula-safe Excel exports.
   - Dummy sanity baselines, imbalance weighting, pre-training guardrails, K-Means + 2D PCA clustering, live What-If inference, and perturbation XAI.
   - Saved project rename/duplicate/search, share link revocation, `/share/*` layout isolation, streamed 25 MB upload bounds, bounded 25-session LRU + `Semaphore(2)` training gate, and WCAG 2.2 AA accessibility upgrades.
+- **Phase 9 & Phase 10 Launch (`feat/phase-9-final-product-readiness` -> `main`, `v1.0.0` Production Release):**
+  - Session fixation closure (`/api/sessions/init` rejects unsigned existing IDs), `PATCH` CORS support, strict project/share ownership guards, fail-closed share revocation, bounded LRU & redo snapshots, formula-safe `.xlsx`/`.csv` downloads (preserving raw `/reports/dataset-csv`), and ML/Drift/Cleaner edge-case hardening (`290` Pytest tests passed).
+  - Studio training completion card fix (`100% Complete` + explicit CTA), Explorer signed-key IndexedDB flush ordering, deep-merge offline sync, SEO (`icon.svg`, `robots.txt`, `sitemap.xml`, OpenGraph image, branded 404 page), truthful footer storage/support disclosures, 5-viewport (`320×700`..`1920×1080`) verification (`68` Chromium + `11` Mobile Chrome Playwright tests passed), and `axios@1.23.0` (`0` vulnerabilities).
 - **Operator-Pending Infrastructure Items (Separate from Code):** Enabling paid Render Persistent Disk verification (`OPENDATALENS_VERIFIED_PERSISTENT_STORAGE=true`), configuring independent `SESSION_SECRET` / `OPENDATALENS_SECRET_KEY` / `OPENDATALENS_ADMIN_KEY` if unconfigured in Render Dashboard, and completing an authenticated manual off-site R2/S3 backup upload + restore drill before enabling `ENABLE_OFFSITE_BACKUP`.
 
 ---

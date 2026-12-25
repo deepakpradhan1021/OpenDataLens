@@ -314,7 +314,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                     <span>Visual Analytics Studio (/visualize)</span>
                   </div>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    9 interactive chart architectures (Bar, Grouped Bar, Line, Area, Scatter, Donut, Pie, Continuous-Bin Histogram, Box Plot, Correlation Heatmap) with aggregations (Sum, Mean, Count) and SVG/PNG exports.
+                    9 interactive chart types (Bar/Grouped Bar, Line, Area, Scatter, Donut, Pie, Histogram, Box Plot, Correlation Heatmap) with aggregations (Sum, Mean, Count) and SVG/PNG exports.
                   </p>
                 </div>
 
@@ -634,9 +634,9 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
                 </div>
 
                 <div className="p-3 rounded-xl border border-border bg-muted/10 space-y-1">
-                  <div className="font-semibold text-foreground">100% Data Sovereignty</div>
+                  <div className="font-semibold text-foreground">Browser-Local Persistence &amp; Portability</div>
                   <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    Datasets reside in your browser&apos;s IndexedDB (<code className="text-emerald-500 font-mono">OpenDataLensDB</code>). The backend never writes your data to disk or a database.
+                    Active datasets run in-memory and persist locally in your browser&apos;s IndexedDB (<code className="text-emerald-500 font-mono">OpenDataLensDB</code>). Saved projects and share links write to configured server storage only when you create them (temporary on ephemeral containers)—export <code className="font-mono">.odl</code> or JSON backups for permanent copies.
                   </p>
                 </div>
 
@@ -656,7 +656,7 @@ export function HelpModal({ isOpen, onClose, initialTab }: HelpModalProps) {
               </div>
 
               <div className="text-[11px] text-muted-foreground border-t border-border pt-3 flex items-center justify-between">
-                <span>Version: Phase 8 Product Evolution</span>
+                <span>Release: v1.0.0 — Guest-First Analytics &amp; AutoML</span>
                 <a
                   href="https://github.com/deepakpradhan1021/OpenDataLens"
                   target="_blank"

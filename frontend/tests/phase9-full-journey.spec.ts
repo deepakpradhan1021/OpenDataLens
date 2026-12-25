@@ -177,16 +177,47 @@ test.describe("Phase 9 Complete 12-Journey Product Quality Verification", () => 
     expect(consoleErrors).toEqual([]);
   });
 
-  test("Journey 12: Mobile narrow viewport (390x844) renders core routes cleanly with zero horizontal overflow", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    for (const route of ["/", "/explorer", "/quality", "/visualize", "/studio", "/comparison", "/drift", "/reports"]) {
-      await page.goto(route);
-      await page.waitForLoadState("networkidle");
-      const overflow = await page.evaluate(() => ({
-        scrollW: document.documentElement.scrollWidth,
-        clientW: document.documentElement.clientWidth,
-      }));
-      expect(overflow.scrollW, `Horizontal overflow on ${route}`).toBeLessThanOrEqual(overflow.clientW + 1);
+  test("Journey 12: Multi-viewport responsiveness (320x700, 390x844, 768x1024, 1366x768, 1920x1080) & SEO/404 metadata", async ({ page }) => {
+    test.setTimeout(90000);
+    const viewports = [
+      { width: 320, height: 700 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1366, height: 768 },
+      { width: 1920, height: 1080 },
+    ];
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const routes =
+        vp.width <= 390
+          ? ["/", "/explorer", "/quality", "/visualize", "/studio", "/comparison", "/drift", "/reports"]
+          : ["/", "/explorer", "/studio", "/reports"];
+      for (const route of routes) {
+        await page.goto(route);
+        await page.waitForLoadState("networkidle");
+        const overflow = await page.evaluate(() => ({
+          scrollW: document.documentElement.scrollWidth,
+          clientW: document.documentElement.clientWidth,
+        }));
+        expect(overflow.scrollW, `Horizontal overflow on ${route} at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(overflow.clientW + 1);
+      }
     }
+
+    // Verify SEO & public website metadata endpoints and branded 404
+    const iconRes = await page.request.get("/icon.svg");
+    expect(iconRes.status()).toBe(200);
+    const robotsRes = await page.request.get("/robots.txt");
+    expect(robotsRes.status()).toBe(200);
+    const robotsTxt = await robotsRes.text();
+    expect(robotsTxt).toContain("Disallow: /admin");
+    const sitemapRes = await page.request.get("/sitemap.xml");
+    expect(sitemapRes.status()).toBe(200);
+    expect(await sitemapRes.text()).toContain("https://opendatalens-app.vercel.app");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const notFoundRes = await page.goto("/nonexistent-phase10-check");
+    expect(notFoundRes?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Page Not Found" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Return Home" })).toBeVisible();
   });
 });

@@ -108,6 +108,11 @@ export function Footer() {
               </Link>
             </li>
             <li>
+              <Link href="/drift" className="hover:text-foreground transition-colors">
+                Data Drift Monitor
+              </Link>
+            </li>
+            <li>
               <span className="text-muted-foreground/70 text-[11px]">
                 Leak-Free Scikit-Learn Pipelines
               </span>
@@ -115,10 +120,10 @@ export function Footer() {
           </ul>
         </div>
 
-        {/* Col 4: Open Source Specifications */}
+        {/* Col 4: Open Source Specifications & Support */}
         <div className="space-y-2.5">
           <div className="font-semibold text-foreground text-xs tracking-wider uppercase">
-            Specifications
+            Specifications &amp; Support
           </div>
           <div className="p-3 rounded-lg bg-muted/50 border border-border text-[11px] font-mono space-y-1 text-muted-foreground">
             <div>Framework: Next.js 16 App Router</div>
@@ -126,16 +131,42 @@ export function Footer() {
             <div>Engine: Scikit-learn &amp; Pandas</div>
             <div>License: MIT Open Source</div>
           </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            <a
+              href="https://github.com/deepakpradhan1021/OpenDataLens/issues"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-foreground transition-colors inline-flex items-center space-x-1"
+            >
+              <span>Support &amp; Issues</span>
+              <ArrowUpRight className="w-3 h-3 text-muted-foreground/60" />
+            </a>
+            <a
+              href="https://github.com/deepakpradhan1021/OpenDataLens/blob/main/docs/DISASTER_RECOVERY.md"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-foreground transition-colors inline-flex items-center space-x-1"
+            >
+              <span>Privacy &amp; Storage</span>
+              <ArrowUpRight className="w-3 h-3 text-muted-foreground/60" />
+            </a>
+          </div>
         </div>
       </div>
 
-      {/* Copyright Bar */}
-      <div className="border-t border-border/60 py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-muted-foreground text-xs">
-        <div>© 2026 OpenDataLens. Built for engineers, data scientists, and ML practitioners.</div>
-        <div className="flex items-center space-x-4 mt-3 sm:mt-0">
-          <Link href="/explorer" className="hover:text-foreground transition-colors">Datasets</Link>
-          <Link href="/studio" className="hover:text-foreground transition-colors">Studio</Link>
-          <Link href="/reports" className="hover:text-foreground transition-colors">Exports</Link>
+      {/* Truthful Storage & Privacy Disclosure + Copyright Bar */}
+      <div className="border-t border-border/60 py-5 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-3 text-muted-foreground text-xs">
+        <p className="text-[11px] text-muted-foreground/85 leading-relaxed">
+          <strong>Privacy &amp; Storage Notice:</strong> Active workspaces persist locally in browser IndexedDB (<code className="font-mono">OpenDataLensDB</code>). Optional BYOK AI keys are sent only per request and never stored server-side. Server-saved projects and share links depend on the host volume and may be temporary on ephemeral free-tier deployments—export portable <code className="font-mono">.odl</code> or JSON backups to keep permanent copies.
+        </p>
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div>© 2026 OpenDataLens. Built for engineers, data scientists, and ML practitioners.</div>
+          <div className="flex items-center space-x-4">
+            <Link href="/explorer" className="hover:text-foreground transition-colors">Datasets</Link>
+            <Link href="/visualize" className="hover:text-foreground transition-colors">Charts</Link>
+            <Link href="/studio" className="hover:text-foreground transition-colors">Studio</Link>
+            <Link href="/reports" className="hover:text-foreground transition-colors">Exports</Link>
+          </div>
         </div>
       </div>
     </footer>

@@ -5,10 +5,16 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppChrome } from "@/components/app-chrome";
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://opendatalens-app.vercel.app";
+
 export const metadata: Metadata = {
-  title: "OpenDataLens — AI-Powered Dataset Explorer & Automated ML Platform",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "OpenDataLens — AI-Powered Dataset Explorer & Automated ML Platform",
+    template: "%s | OpenDataLens",
+  },
   description:
-    "Explore Hugging Face datasets, audit data quality, train leak-free Scikit-learn pipelines with asynchronous background jobs, and compare model benchmarks.",
+    "Explore Hugging Face datasets, ingest CSV/Excel/JSON/PDF/SQL files, audit data quality, create 9 interactive charts, train leak-free Scikit-learn pipelines, and export reproducible reports.",
   keywords: [
     "Machine Learning",
     "Dataset Explorer",
@@ -16,8 +22,27 @@ export const metadata: Metadata = {
     "Scikit-learn",
     "Data Quality",
     "Model Evaluation",
-    "AI Platform",
+    "Data Drift",
+    "IndexedDB Analytics",
   ],
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "OpenDataLens",
+    locale: "en_US",
+    title: "OpenDataLens — AI-Powered Dataset Explorer & Automated ML Platform",
+    description:
+      "Guest-first visual analytics and leak-free automated machine learning workbench with browser IndexedDB persistence.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "OpenDataLens — AI-Powered Dataset Explorer & Automated ML Platform",
+    description:
+      "Profile datasets, clean anomalies, generate interactive charts, train cross-validated ML pipelines, and audit drift.",
+  },
 };
 
 export default function RootLayout({

@@ -348,11 +348,13 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
     test.setTimeout(45000);
     // Inject a degraded preview-only dataset into IndexedDB (raw_csv_omitted_for_quota: true)
     await page.goto("/visualize");
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_localDB), null, { timeout: 10000 });
 
     await page.evaluate(async () => {
       const wsId = window.localStorage.getItem("opendatalens_workspace_id") || "default";
       const localDB = (window as any).__opendatalens_localDB;
-      if (localDB) {
+      if (!localDB) throw new Error("__opendatalens_localDB is not mounted");
+      {
         await localDB.saveFullWorkspace({
           metadata: {
             id: wsId,
@@ -403,12 +405,14 @@ test.describe("Phase 7.2.2: Offline Consistency & Browser Persistence Verificati
   test("4. Corrupted CSV text in local cache recovers safely to preview rows without uncaught crashes", async ({ page }) => {
     test.setTimeout(45000);
     await page.goto("/visualize");
+    await page.waitForFunction(() => Boolean((window as any).__opendatalens_localDB), null, { timeout: 10000 });
 
     // Inject malformed/corrupted CSV into IndexedDB
     await page.evaluate(async () => {
       const wsId = window.localStorage.getItem("opendatalens_workspace_id") || "default";
       const localDB = (window as any).__opendatalens_localDB;
-      if (localDB) {
+      if (!localDB) throw new Error("__opendatalens_localDB is not mounted");
+      {
         await localDB.saveFullWorkspace({
           metadata: {
             id: wsId,
